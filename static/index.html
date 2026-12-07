@@ -687,15 +687,23 @@ if("speechSynthesis" in window){
   speechSynthesis.getVoices();
   speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
 }
-function speak(text){
+function speak(text, tentativa){
   if(!("speechSynthesis" in window)) return;
+  const voice = pickMalePtBrVoice();
+  if(!voice){
+    // Sem voz em português carregada (comum no celular ao abrir):
+    // espera as vozes chegarem e tenta de novo. Nunca fala em inglês.
+    if((tentativa || 0) < 6){
+      setTimeout(() => speak(text, (tentativa || 0) + 1), 600);
+    }
+    return;
+  }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "pt-BR";
   u.rate = 0.98;
   u.pitch = 0.72;
-  const voice = pickMalePtBrVoice();
-  if(voice) u.voice = voice;
+  u.voice = voice;
   speechSynthesis.speak(u);
 }
 
