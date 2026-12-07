@@ -672,12 +672,36 @@ function adjustedLevels(levels){
   };
 }
 
+function pickMalePtBrVoice(){
+  const voices = speechSynthesis.getVoices();
+  const ptBr = voices.filter(v =>
+    v.lang && v.lang.toLowerCase().replace("_", "-").startsWith("pt-br"));
+  const pt = voices.filter(v =>
+    v.lang && v.lang.toLowerCase().startsWith("pt"));
+  const maleNames = ["daniel", "antônio", "antonio", "ricardo", "felipe",
+    "jorge", "joão", "joao", "carlos", "paulo", "male", "masculin"];
+  const femaleNames = ["maria", "francisca", "luciana", "camila",
+    "vitória", "vitoria", "fernanda", "female", "feminin", "zira"];
+  const isMale = v => maleNames.some(n => v.name.toLowerCase().includes(n));
+  const isFemale = v => femaleNames.some(n => v.name.toLowerCase().includes(n));
+  return ptBr.find(isMale)
+      || pt.find(isMale)
+      || ptBr.find(v => !isFemale(v))
+      || pt.find(v => !isFemale(v))
+      || ptBr[0] || pt[0] || null;
+}
+if("speechSynthesis" in window){
+  speechSynthesis.getVoices();
+  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+}
 function speak(text){
   if(!("speechSynthesis" in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = "pt-BR"; u.rate = 1.0;
-  const voice = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith("pt"));
+  u.lang = "pt-BR";
+  u.rate = 0.98;
+  u.pitch = 0.72;
+  const voice = pickMalePtBrVoice();
   if(voice) u.voice = voice;
   speechSynthesis.speak(u);
 }
@@ -690,7 +714,7 @@ $("voiceTouchBtn").onclick = () => {
   voiceTouchOn = !voiceTouchOn;
   localStorage.setItem("charralVoiceTouch", voiceTouchOn ? "1" : "0");
   updateVoiceBtn();
-  if(voiceTouchOn) speak("Alertas de toque ativados");
+  if(voiceTouchOn) speak("Alertas de toque ativados. Voz masculina em português do Brasil.");
 };
 updateVoiceBtn();
 $("ajusteF10").value = ajusteF10;
