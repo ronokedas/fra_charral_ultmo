@@ -890,8 +890,8 @@ def calibrar_basis(mesa, basis_congelado):
         conn = sqlite3.connect(DATA_DIR / "sischarral.db")
         row = conn.execute(
             "SELECT price FROM price_log WHERE ts BETWEEN ? AND ? "
-            "ORDER BY ts LIMIT 1",
-            (ini, fim)).fetchone()
+            "ORDER BY ABS(strftime('%s', ts) - ?) LIMIT 1",
+            (ini, fim, ts)).fetchone()
         conn.close()
         if not row:
             return _BASIS_LIVE[0]
