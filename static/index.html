@@ -364,7 +364,7 @@
       <div class="section-head">
         <div>
           <div class="section-title">EXTREMOS DO DIA ANTERIOR</div>
-          <p class="sub" style="margin:4px 0 0" id="extremosSub">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta de toque e aproximação sempre ativo.</p>
+          <p class="sub" style="margin:4px 0 0" id="extremosSub">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</p>
         </div>
       </div>
       <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr)"></div>
@@ -806,14 +806,6 @@ function checkTouch(price, rawLevels){
       if(soundOn && "Notification" in window && Notification.permission === "granted")
         new Notification("Charral — toque em nível", {body: def.phrase});
     }
-    if(!touching && dist <= approachDist && st.approachArmed &&
-       levelAlerts[def.key] && Date.now() - st.lastApproach > 15 * 60 * 1000){
-      st.approachArmed = false;
-      st.lastApproach = Date.now();
-      const names = {maxima:"máxima", minima:"mínima", precoJusto:"preço justo", abertura:"abertura"};
-      if(voiceTouchOn)
-        speak(`Aproximando da ${names[def.key]}, faltam ${Math.round(dist)} pontos`);
-    }
   });
   lastPrice = now;
 }
@@ -939,12 +931,6 @@ function checkExtraTouch(s){
       if(voiceTouchOn) speak(def.phrase + conf);
       $("touchLog").textContent =
         `Último toque: ${item.name}${conf} (preço estimado ${Math.round(now)}, nível ${fmt(item.value,1)}). Aguarde o gatilho no Profit Pro.`;
-    } else if(!touching && dist <= approachDist && st.approachArmed &&
-              Date.now() - st.lastApproach > 15 * 60 * 1000){
-      st.approachArmed = false; st.lastApproach = Date.now();
-      if(voiceTouchOn)
-        speak(`Aproximando do ${item.name.toLowerCase()}, faltam ${Math.round(dist)} pontos`);
-    }
   });
 }
 

@@ -888,14 +888,20 @@ def calibrar_basis(mesa, basis_congelado):
         ini = datetime.fromtimestamp(ts - 300, UTC).isoformat()
         fim = datetime.fromtimestamp(ts + 300, UTC).isoformat()
         conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+        _ensure_price_log(conn)
+        # Spot PURO logado na hora: derivar o spot do preço estimado
+        # (row - basis congelado) era autorreferente — depois que o
+        # basis calibrado entrava nos logs, a conta devolvia o basis
+        # congelado de sexta (59) e o estimado ficava ~30 pts fora.
         row = conn.execute(
-            "SELECT price FROM price_log WHERE ts BETWEEN ? AND ? "
+            "SELECT spot FROM price_log WHERE ts BETWEEN ? AND ? "
+            "AND spot IS NOT NULL "
             "ORDER BY ABS(strftime('%s', ts) - ?) LIMIT 1",
             (ini, fim, ts)).fetchone()
         conn.close()
         if not row:
             return _BASIS_LIVE[0]
-        spot_entao = row[0] - (basis_congelado or 0)
+        spot_entao = row[0]
         basis = mesa["preco"] - spot_entao
         if 0 <= basis <= 120:
             _BASIS_LIVE[0] = round(basis, 1)
@@ -925,6 +931,21 @@ def price_loop():
                 if basis_live is not None:
                     basis_usado = basis_live
                 estimado = round(spot["bid"] * 1000 + basis_usado)
+            # Trava de sanidade: com o futuro B3 (mesa, atraso ~15 min)
+            # fresco, o estimado não pode estar longe dele. Se estiver,
+            # o basis/spot está errado e alerta de toque vira ruído —
+            # suspende WhatsApp de toque/aproximação até recalibrar.
+            confiavel = True
+            divergencia_mesa = None
+            if estimado and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
+                try:
+                    mesa_ts = datetime.fromisoformat(
+                        mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
+                    if time.time() - mesa_ts <= 25 * 60:
+                        divergencia_mesa = round(estimado - mesa["preco"], 1)
+                        confiavel = abs(divergencia_mesa) <= 15
+                except Exception:
+                    pass
             with LOCK:
                 bias_now = STATE.get("bias")
                 agenda_now = STATE.get("agenda")
@@ -934,6 +955,8 @@ def price_loop():
                     "spotTimestamp": spot["timestamp"] if spot else None,
                     "basis": basis_usado,
                     "estimadoWdo": estimado,
+                    "confiavel": confiavel,
+                    "divergenciaMesa": divergencia_mesa,
                     "mesa": mesa,
                     "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
                 }
@@ -946,8 +969,8 @@ def price_loop():
                 STATE["levelsAll"] = items
             if estimado and levels:
                 backfill_price_history(levels.get("basis") or 0)
-                log_price(estimado)
-            evaluate_level_alerts(estimado, levels, bias_now, items)
+                log_price(estimado, round(spot["bid"] * 1000, 1) if spot else None)
+            evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
             update_touch_outcomes(estimado)
             maybe_preopen(params, levels, bias_now, agenda_now)
         except Exception as e:
@@ -965,19 +988,26 @@ _LAST_PRICE_LOG = [0.0]
 _BACKFILL_DAY = [None]
 
 
-def log_price(price):
+def _ensure_price_log(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS price_log "
+        "(ts TEXT, price REAL, spot REAL)"
+    )
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(price_log)")]
+    if "spot" not in cols:
+        conn.execute("ALTER TABLE price_log ADD COLUMN spot REAL")
+
+
+def log_price(price, spot_pts=None):
     if not price or time.time() - _LAST_PRICE_LOG[0] < 14:
         return
     _LAST_PRICE_LOG[0] = time.time()
     try:
         conn = _db()
+        _ensure_price_log(conn)
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS price_log "
-            "(ts TEXT, price REAL)"
-        )
-        conn.execute(
-            "INSERT INTO price_log (ts, price) VALUES (?, ?)",
-            (datetime.now(UTC).isoformat(), price),
+            "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
+            (datetime.now(UTC).isoformat(), price, spot_pts),
         )
         conn.commit()
         conn.close()
@@ -989,9 +1019,7 @@ def backfill_price_history(basis):
     """Preenche o dia com velas M1 do spot Yahoo + basis (OHLC por minuto)."""
     try:
         conn = _db()
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
-        )
+        _ensure_price_log(conn)
         today = datetime.now(BRT).date()
         if _BACKFILL_DAY[0] == today:
             conn.close()
@@ -1035,9 +1063,10 @@ def backfill_price_history(basis):
             for offset, value in ohlc:
                 point_dt = dt + timedelta(seconds=offset)
                 conn.execute(
-                    "INSERT INTO price_log (ts, price) VALUES (?, ?)",
+                    "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
                     (point_dt.astimezone(UTC).isoformat(),
-                     round(value * 1000 + basis, 1)),
+                     round(value * 1000 + basis, 1),
+                     round(value * 1000, 1)),
                 )
         conn.commit()
         conn.close()
@@ -1456,10 +1485,17 @@ def context_verdict(level, bias):
 _SERVER_TOUCH = {}
 
 
-def evaluate_level_alerts(price, levels, bias, items=None):
+def evaluate_level_alerts(price, levels, bias, items=None, confiavel=True):
     """Toque/aproximação no servidor: WhatsApp + registro, mesmo com
     o navegador fechado. A voz continua no navegador."""
     if not price or not levels:
+        return
+    if not confiavel:
+        # Preço estimado divergindo do futuro B3: sem alerta de
+        # toque/aproximação (alerta errado é pior que nenhum).
+        # Só atualiza a referência para não disparar na volta.
+        for st in _SERVER_TOUCH.values():
+            st["lastPrice"] = price
         return
     agora = datetime.now(BRT)
     if (not dia_util_b3(agora.date()) or levels.get("provisorio")
@@ -1522,17 +1558,7 @@ def evaluate_level_alerts(price, levels, bias, items=None):
             st["last"] = now
             record_touch(key, value, price, bias, levels.get("provisorio"))
             touch_messages.append(f"📍 {name}: {value:.0f}")
-        elif (
-            alert_ok and not touching and dist <= approach and st["approachArmed"]
-            and now - st["last"] > 1800
-        ):
-            st["approachArmed"] = False
-            send_whatsapp(
-                f"👀 *CHARRAL* — chegando numa marcação\n"
-                f"📍 {name}: {value:.0f} (faltam {dist:.0f} pts)\n"
-                f"Preço agora: ~{price:.0f} · {bias_txt}",
-                "approach",
-            )
+        # Aproximação NÃO alerta (decisão do Rosano 07/12): só toque.
         st["lastPrice"] = price
     if touch_messages:
         send_whatsapp(
