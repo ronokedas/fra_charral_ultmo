@@ -64,7 +64,8 @@
   .bar{position:relative;height:14px;border-radius:8px;margin:18px 0 6px;
     background:linear-gradient(90deg,var(--red),#334155 50%,var(--green))}
   .marker{position:absolute;top:-5px;width:4px;height:24px;background:#fff;
-    border-radius:2px;transform:translateX(-50%);box-shadow:0 0 8px #000}
+    border-radius:2px;transform:translateX(-50%);box-shadow:0 0 8px #000;
+    transition:left 1.4s ease}
   .bar-labels{display:flex;justify-content:space-between;font-size:12px;font-weight:800}
   .reasons{display:flex;gap:40px;flex-wrap:wrap;margin-top:12px;font-size:15px}
   .reasons b{display:block;margin-bottom:4px}
@@ -1367,7 +1368,7 @@ function tickDxyCountdown(){
 setInterval(tickDxyCountdown, 1000);
 
 load();
-setInterval(load, 30000);
+setInterval(load, 10000);
 </script>
 
 <nav class="bottom-nav" id="bottomNav">

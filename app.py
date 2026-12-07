@@ -1971,7 +1971,7 @@ def collector_loop():
             print(f"[collector] {e}", flush=True)
             with LOCK:
                 STATE["quotesError"] = str(e)
-        time.sleep(90)
+        time.sleep(25)
 
 
 def params_loop():
