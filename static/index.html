@@ -1192,7 +1192,10 @@ function drawPriceChart(s){
   let seg = segments[segments.length - 1] || [];
   const nowBrt = new Date(new Date().toLocaleString("en-US", {timeZone:"America/Sao_Paulo"}));
   const marketTime = nowBrt.getHours() * 60 + nowBrt.getMinutes() >= 535;
-  if(seg.length < 40 && segments.length > 1 && !marketTime)
+  const segRange = seg.length
+    ? Math.max(...seg.map(p => p.price)) - Math.min(...seg.map(p => p.price))
+    : 0;
+  if(segments.length > 1 && !marketTime && (seg.length < 40 || segRange < 2))
     seg = segments[segments.length - 2];
   points = seg;
   if(chartWindow && points.length){
@@ -1300,8 +1303,16 @@ function drawPriceChart(s){
     let ly = Math.max(y(l.value) + 7, lastLabelY + 29);
     lastLabelY = ly;
     ctx.fillStyle = LEVEL_COLORS[l.key] || "#93a7bd";
+    const shortName = l.name
+      .replace("Máxima (MaxDol)", "Máxima")
+      .replace("Mínima (MinDol)", "Mínima")
+      .replace("Extremo ", "Ext")
+      .replace("superior", "sup")
+      .replace("inferior", "inf")
+      .replace("VTC Resistência", "VTC Res")
+      .replace("VTC Suporte", "VTC Sup");
     ctx.fillText(
-      `${l.confluence >= 2 ? "🔥 " : ""}${l.name} ${fmt(l.value,1)}`,
+      `${l.confluence >= 2 ? "🔥 " : ""}${shortName} ${fmt(l.value,1)}`,
       right + 108, ly);
   });
 
