@@ -383,7 +383,7 @@
       <div class="section-head">
         <div>
           <div class="section-title">GRÁFICO WDO ESTIMADO AO VIVO</div>
-          <p class="sub" style="margin:4px 0 0">Velas do preço estimado (spot ao vivo + basis), atualizadas a cada 15 segundos, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência.</p>
+          <p class="sub" style="margin:4px 0 0">Velas do preço estimado (spot ao vivo + basis), atualizadas a cada 15 segundos, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência. Arraste para navegar, roda do mouse ou pinça para zoom, clique duplo para voltar.</p>
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn candle-tf" data-tf="1">1m</button>
@@ -397,8 +397,6 @@
       </div>
       <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
       <canvas id="priceCanvas" width="1400" height="620" style="width:100%;height:340px;display:block;margin-top:10px"></canvas>
-      <div class="section-title" style="margin-top:16px;font-size:14px">VIÉS NO PREGÃO</div>
-      <canvas id="scoreCanvas" width="1200" height="240" style="width:100%;height:110px;display:block;margin-top:6px"></canvas>
     </section>
 
     <section class="card" id="confluencias">
@@ -815,7 +813,6 @@ async function load(){
     renderAgenda(s.agenda);
     renderPreOpen(s.preOpen);
     renderTouches(s.touches);
-    drawScoreLine(s.scoreHistory);
     updateMobileSummary(s);
     drawPriceChart(s);
     $("footer").textContent =
@@ -1141,6 +1138,7 @@ document.querySelectorAll(".candle-tf").forEach(btn => {
   btn.onclick = () => {
     candleTf = Number(btn.dataset.tf);
     localStorage.setItem("charralCandleTf", candleTf);
+    chartView = {count: null, offset: 0};
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1148,6 +1146,7 @@ document.querySelectorAll(".chart-window").forEach(btn => {
   btn.onclick = () => {
     chartWindow = Number(btn.dataset.window);
     localStorage.setItem("charralChartWindow", chartWindow);
+    chartView = {count: null, offset: 0};
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1161,6 +1160,7 @@ const LEVEL_COLORS = {
 };
 
 let hoverCandle = null;
+let chartView = {count: null, offset: 0};
 function drawPriceChart(s){
   const canvas = $("priceCanvas");
   if(!canvas) return;
@@ -1198,7 +1198,7 @@ function drawPriceChart(s){
   if(segments.length > 1 && !marketTime && (seg.length < 40 || segRange < 2))
     seg = segments[segments.length - 2];
   points = seg;
-  if(chartWindow && points.length){
+  if(chartWindow && points.length && !chartView.count){
     const cutoff = points[points.length-1].epoch - chartWindow * 60;
     const filtered = points.filter(p => p.epoch >= cutoff);
     if(filtered.length >= 8) points = filtered;
@@ -1225,6 +1225,13 @@ function drawPriceChart(s){
     }
   });
 
+  const totalCandles = candles.length;
+  if(chartView.count){
+    const end = Math.max(chartView.count,
+      totalCandles - chartView.offset);
+    candles.splice(0, Math.max(0, end - chartView.count));
+    candles.length = Math.min(candles.length, chartView.count);
+  }
   let lo = Math.min(...candles.map(c => c.low));
   let hi = Math.max(...candles.map(c => c.high));
   const pad = Math.max(6, (hi - lo) * 0.12);
@@ -1331,25 +1338,100 @@ function drawPriceChart(s){
       `${diff >= 0 ? "+" : ""}${fmt(diff,1)} (${pct >= 0 ? "+" : ""}${fmt(pct,2)}%)</span>`;
   }
   canvas._candles = candles;
+  canvas._totalCandles = totalCandles;
   canvas._slot = slot;
   canvas._left = left;
 }
 
 
-$("priceCanvas").addEventListener("mousemove", e => {
-  const canvas = e.currentTarget;
-  if(!canvas._candles) return;
-  const rect = canvas.getBoundingClientRect();
-  const scaleX = canvas.width / rect.width;
-  const mx = (e.clientX - rect.left) * scaleX;
-  const idx = Math.floor((mx - canvas._left) / canvas._slot);
-  hoverCandle = Math.max(0, Math.min(canvas._candles.length - 1, idx));
-  if(lastState) drawPriceChart(lastState);
-});
-$("priceCanvas").addEventListener("mouseleave", () => {
-  hoverCandle = null;
-  if(lastState) drawPriceChart(lastState);
-});
+(() => {
+  const canvas = $("priceCanvas");
+  canvas.style.cursor = "grab";
+  canvas.style.touchAction = "none";
+  let dragging = null;
+  const pointers = new Map();
+  let pinchDist = null;
+
+  function ensureView(){
+    if(!chartView.count && canvas._candles)
+      chartView.count = canvas._candles.length;
+  }
+  canvas.addEventListener("pointerdown", e => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    if(pointers.size === 1){
+      ensureView();
+      dragging = {x: e.clientX, offset: chartView.offset};
+      canvas.style.cursor = "grabbing";
+    } else if(pointers.size === 2){
+      const [a, b] = [...pointers.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      dragging = null;
+    }
+  });
+  canvas.addEventListener("pointermove", e => {
+    if(pointers.has(e.pointerId))
+      pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    const rect = canvas.getBoundingClientRect();
+    if(pointers.size === 2 && pinchDist){
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if(Math.abs(dist - pinchDist) > 12){
+        ensureView();
+        const factor = pinchDist / dist;
+        chartView.count = Math.max(12, Math.min(
+          canvas._totalCandles || 600,
+          Math.round(chartView.count * factor)));
+        pinchDist = dist;
+        if(lastState) drawPriceChart(lastState);
+      }
+      return;
+    }
+    if(dragging && canvas._slot){
+      const scaleX = canvas.width / rect.width;
+      const moved = (e.clientX - dragging.x) * scaleX / canvas._slot;
+      const maxOffset = Math.max(0,
+        (canvas._totalCandles || 0) - (chartView.count || 0));
+      chartView.offset = Math.max(0, Math.min(maxOffset,
+        Math.round(dragging.offset + moved)));
+      if(lastState) drawPriceChart(lastState);
+      return;
+    }
+    if(!canvas._candles) return;
+    const scaleX = canvas.width / rect.width;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const idx = Math.floor((mx - canvas._left) / canvas._slot);
+    hoverCandle = Math.max(0, Math.min(canvas._candles.length - 1, idx));
+    if(lastState) drawPriceChart(lastState);
+  });
+  const endPointer = e => {
+    pointers.delete(e.pointerId);
+    if(pointers.size < 2) pinchDist = null;
+    if(pointers.size === 0){
+      dragging = null;
+      canvas.style.cursor = "grab";
+    }
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("pointerleave", () => {
+    hoverCandle = null;
+    if(lastState) drawPriceChart(lastState);
+  });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    ensureView();
+    const factor = e.deltaY > 0 ? 1.18 : 0.85;
+    chartView.count = Math.max(12, Math.min(
+      canvas._totalCandles || 600,
+      Math.round(chartView.count * factor)));
+    if(lastState) drawPriceChart(lastState);
+  }, {passive: false});
+  canvas.addEventListener("dblclick", () => {
+    chartView = {count: null, offset: 0};
+    if(lastState) drawPriceChart(lastState);
+  });
+})();
 function tickDxyCountdown(){
   const el = $("dxyCountdown");
   if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
