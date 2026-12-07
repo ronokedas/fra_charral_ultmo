@@ -884,6 +884,7 @@ CONFIG_FILE = DATA_DIR / "config.json"
 ALERT_SENT_FILE = DATA_DIR / "alert_sent.json"
 DEFAULT_CONFIG = {
     "whatsappDestination": os.environ.get("WHATSAPP_DESTINATION", ""),
+    "whatsappApiUrl": "",
     "whatsappEnabled": True,
     "alertTouch": True,
     "alertApproach": True,
@@ -950,8 +951,9 @@ def send_whatsapp(text, kind):
         return False, "WhatsApp desativado nas configurações"
     if toggle and not config.get(toggle):
         return False, f"alerta {kind} desativado"
-    if not WHATSAPP_API_URL:
-        return False, "API de WhatsApp não configurada no servidor"
+    api_url = str(config.get("whatsappApiUrl") or "").strip() or WHATSAPP_API_URL
+    if not api_url:
+        return False, "API de WhatsApp não configurada"
     destination = str(config.get("whatsappDestination") or "").strip()
     if not destination:
         return False, "destino não configurado"
@@ -960,7 +962,7 @@ def send_whatsapp(text, kind):
     )
     try:
         r = requests.post(
-            WHATSAPP_API_URL,
+            api_url,
             json={"number": number, "message": text},
             timeout=20, headers=HEADERS,
         )
@@ -1452,13 +1454,14 @@ def calendar_loop():
 # SERVIDOR HTTP (stdlib)
 # ============================================================
 
-CHARRAL_USER = os.environ.get("CHARRAL_USER", "charral")
-CHARRAL_PASSWORD = os.environ.get("CHARRAL_PASSWORD", "")
+ADMIN_USER = os.environ.get("CHARRAL_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("CHARRAL_ADMIN_PASSWORD", "")
 
 
-def _authorized(handler):
-    if not CHARRAL_PASSWORD or handler.path == "/health":
-        return True
+def _admin_authorized(handler):
+    """Painel é público; só a aba de configurações exige login admin."""
+    if not ADMIN_PASSWORD:
+        return False
     header = handler.headers.get("Authorization", "")
     if not header.startswith("Basic "):
         return False
@@ -1467,22 +1470,24 @@ def _authorized(handler):
         user, _, password = decoded.partition(":")
     except Exception:
         return False
-    return hmac.compare_digest(user, CHARRAL_USER) and hmac.compare_digest(
-        password, CHARRAL_PASSWORD
+    return hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(
+        password, ADMIN_PASSWORD
     )
 
 
-def _require_auth(handler):
-    if _authorized(handler):
+def _require_admin(handler):
+    if _admin_authorized(handler):
         return True
-    body = b"Autenticacao necessaria"
+    body = json.dumps(
+        {"ok": False, "error": "Login de administrador necessário"}
+    ).encode("utf-8")
     handler.send_response(401)
-    handler.send_header("WWW-Authenticate", 'Basic realm="Charral"')
-    handler.send_header("Content-Type", "text/plain; charset=utf-8")
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
     return False
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -1498,8 +1503,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if not _require_auth(self):
-            return
         if self.path in ("/", "/index.html"):
             index = STATIC_DIR / "index.html"
             if index.exists():
@@ -1518,7 +1521,9 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 snapshot = dict(STATE)
             snapshot["bcbFlag"] = BCB_FLAG
-            snapshot["config"] = load_config()
+            snapshot["config"] = {
+                "approachDistance": load_config().get("approachDistance", 5)
+            }
             snapshot["touches"] = recent_touches()
             snapshot["scoreHistory"] = score_history()
             snapshot["nowBrt"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
@@ -1527,8 +1532,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
 
     def do_POST(self):
-        if not _require_auth(self):
-            return
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -1543,7 +1546,15 @@ class Handler(BaseHTTPRequestHandler):
                 "error": "Parâmetros fixos: base às 20h de dia útil, DXY0855 às 08:55 BRT.",
             }, 409)
         elif self.path == "/api/config":
+            if not _require_admin(self):
+                return
             config = load_config()
+            if "whatsappApiUrl" in payload:
+                api_url = str(payload.get("whatsappApiUrl") or "").strip()
+                if api_url and not api_url.startswith("https://"):
+                    self._json({"ok": False, "error": "A API precisa começar com https://"}, 400)
+                    return
+                config["whatsappApiUrl"] = api_url
             destination = str(payload.get("whatsappDestination", "")).strip()
             if destination:
                 digits = "".join(ch for ch in destination if ch.isdigit())
@@ -1565,6 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
             save_config(config)
             self._json({"ok": True, "config": config})
         elif self.path == "/api/config/test-whatsapp":
+            if not _require_admin(self):
+                return
             ok, detail = send_whatsapp(
                 "✅ CHARRAL conectado — alertas de toque, aproximação, "
                 "notícia 3 estrelas e pré-abertura serão enviados aqui.",

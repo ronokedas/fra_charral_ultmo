@@ -32,9 +32,9 @@ Acesse http://127.0.0.1:8091/ (bind só em localhost).
 
 - `WHATSAPP_API_URL`: endpoint que recebe `{"number", "message"}`.
 - `WHATSAPP_DESTINATION`: destino inicial (número ou ID de grupo).
-- `CHARRAL_USER` / `CHARRAL_PASSWORD`: login do painel. **Obrigatório**
-  definir senha se o sistema for exposto na internet; sem senha o painel
-  abre sem login (uso local).
+- `CHARRAL_ADMIN_USER` / `CHARRAL_ADMIN_PASSWORD`: login da aba de
+  configurações. O painel é público; sem senha definida, a aba fica
+  bloqueada. A API de envio do WhatsApp também pode ser alterada na aba.
 
 Dados persistentes (parâmetros fixos, configurações, toques, log do
 score) ficam no volume Docker `sischarral-data`.

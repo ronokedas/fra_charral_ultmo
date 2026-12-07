@@ -274,9 +274,24 @@
     <section class="card" id="configuracoes">
       <div class="section-title">CONFIGURAÇÕES</div>
       <p class="sub" style="margin:4px 0 0">Destino dos alertas e quais avisos o sistema envia. Vale para toque, aproximação, notícia 3 estrelas e pré-abertura, mesmo com o navegador fechado.</p>
-      <div class="config-grid">
+      <div class="config-box" id="cfgLock" style="max-width:460px;margin-top:14px">
+        <b>Área protegida</b>
+        <label>Login
+          <input class="config-input" id="cfgLoginUser" type="text" autocomplete="username">
+        </label>
+        <label>Senha
+          <input class="config-input" id="cfgLoginPass" type="password" autocomplete="current-password">
+        </label>
+        <button class="copy-all" id="cfgUnlock" style="margin:12px 0 0">Entrar nas configurações</button>
+        <div class="risk" id="cfgLockStatus"></div>
+      </div>
+      <div class="config-grid" id="cfgForm" style="display:none">
         <div class="config-box">
           <b>WhatsApp dos alertas</b>
+          <label>API de envio do WhatsApp
+            <input class="config-input" id="cfgApiUrl" type="password" autocomplete="off" placeholder="https://...">
+          </label>
+          <label><input type="checkbox" id="cfgShowApi"> Mostrar API</label>
           <label>Número (com DDI e DDD) ou ID do grupo
             <input class="config-input" id="cfgDestination" type="text" autocomplete="off">
           </label>
@@ -638,7 +653,6 @@ async function load(){
     renderLevels(s.price, s.levels, s.bias);
     checkTouch(s.price, s.levels);
     renderAgenda(s.agenda);
-    renderConfig(s.config, s.whatsappLast);
     renderPreOpen(s.preOpen);
     renderTouches(s.touches);
     drawScoreLine(s.scoreHistory);
@@ -650,15 +664,22 @@ async function load(){
 }
 
 let configDirty = false;
-["cfgDestination","cfgWhatsappEnabled","cfgAlertTouch","cfgAlertApproach",
+["cfgDestination","cfgApiUrl","cfgWhatsappEnabled","cfgAlertTouch","cfgAlertApproach",
  "cfgAlertNews","cfgAlertPreOpen","cfgApproachDistance"].forEach(id => {
   document.addEventListener("input", e => {
     if(e.target && e.target.id === id) configDirty = true;
   });
 });
 
-function renderConfig(config, whatsappLast){
-  if(!config || configDirty) return;
+let adminAuth = sessionStorage.getItem("charralAdminAuth") || "";
+
+function adminHeaders(){
+  return adminAuth ? {"Authorization": "Basic " + adminAuth} : {};
+}
+
+function renderConfig(config){
+  if(!config) return;
+  $("cfgApiUrl").value = config.whatsappApiUrl || "";
   $("cfgDestination").value = config.whatsappDestination || "";
   $("cfgWhatsappEnabled").checked = !!config.whatsappEnabled;
   $("cfgAlertTouch").checked = !!config.alertTouch;
@@ -666,14 +687,43 @@ function renderConfig(config, whatsappLast){
   $("cfgAlertNews").checked = !!config.alertNews;
   $("cfgAlertPreOpen").checked = !!config.alertPreOpen;
   $("cfgApproachDistance").value = config.approachDistance ?? 5;
-  if(whatsappLast)
-    $("cfgStatus").textContent =
-      `Último envio (${whatsappLast.kind}) ${whatsappLast.at}: ` +
-      (whatsappLast.ok ? "entregue" : "falhou — " + whatsappLast.detail);
+  configDirty = false;
 }
+
+async function loadConfig(){
+  const r = await fetch("/api/config", {headers: adminHeaders()});
+  if(!r.ok) return false;
+  const j = await r.json();
+  renderConfig(j.config);
+  $("cfgLock").style.display = "none";
+  $("cfgForm").style.display = "";
+  return true;
+}
+
+$("cfgUnlock").onclick = async () => {
+  const user = $("cfgLoginUser").value.trim();
+  const pass = $("cfgLoginPass").value;
+  adminAuth = btoa(user + ":" + pass);
+  if(await loadConfig()){
+    sessionStorage.setItem("charralAdminAuth", adminAuth);
+    $("cfgLockStatus").textContent = "";
+  } else {
+    adminAuth = "";
+    sessionStorage.removeItem("charralAdminAuth");
+    $("cfgLockStatus").textContent = "Login ou senha incorretos.";
+  }
+};
+$("cfgLoginPass").addEventListener("keydown", e => {
+  if(e.key === "Enter") $("cfgUnlock").click();
+});
+$("cfgShowApi").onchange = e => {
+  $("cfgApiUrl").type = e.target.checked ? "text" : "password";
+};
+if(adminAuth) loadConfig();
 
 $("cfgSave").onclick = async () => {
   const payload = {
+    whatsappApiUrl: $("cfgApiUrl").value.trim(),
     whatsappDestination: $("cfgDestination").value.trim(),
     whatsappEnabled: $("cfgWhatsappEnabled").checked,
     alertTouch: $("cfgAlertTouch").checked,
@@ -683,23 +733,26 @@ $("cfgSave").onclick = async () => {
     approachDistance: Number($("cfgApproachDistance").value) || 5,
   };
   const r = await fetch("/api/config", {
-    method:"POST", headers:{"Content-Type":"application/json"},
+    method:"POST",
+    headers:{"Content-Type":"application/json", ...adminHeaders()},
     body: JSON.stringify(payload),
   });
   const j = await r.json();
   $("cfgStatus").textContent = j.ok
-    ? "Configurações salvas. Os próximos alertas já usam o novo destino."
+    ? "Configurações salvas. Os próximos alertas já usam a nova API/destino."
     : "Não salvou: " + (j.error || r.status);
   if(j.ok) configDirty = false;
 };
 
 $("cfgTest").onclick = async () => {
   $("cfgStatus").textContent = "Enviando mensagem de teste…";
-  const r = await fetch("/api/config/test-whatsapp", {method:"POST"});
+  const r = await fetch("/api/config/test-whatsapp", {
+    method:"POST", headers: adminHeaders(),
+  });
   const j = await r.json();
   $("cfgStatus").textContent = j.ok
     ? "Mensagem de teste enviada — confere lá no WhatsApp."
-    : "Falhou o teste: " + (j.detail || r.status);
+    : "Falhou o teste: " + (j.detail || j.error || r.status);
 };
 
 function renderPreOpen(preOpen){
