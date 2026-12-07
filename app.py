@@ -958,7 +958,11 @@ def backfill_price_history(basis):
             r for r in rows
             if datetime.fromisoformat(r[0]).astimezone(BRT).date() == today
         ]
-        if len(today_rows) >= 240:
+        session_rows = [
+            r for r in rows
+            if 8 <= datetime.fromisoformat(r[0]).astimezone(BRT).hour < 18
+        ]
+        if len(session_rows) >= 960:
             conn.close()
             return
         hist = yf.Ticker("BRL=X").history(period="5d", interval="1m")
@@ -970,10 +974,12 @@ def backfill_price_history(basis):
             return
         # substitui os pontos esparsos pela série M1 da última sessão
         conn.execute("DELETE FROM price_log")
-        for ts, row in hist.tail(1200).iterrows():
+        for ts, row in hist.tail(3000).iterrows():
             dt = ts.to_pydatetime()
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=BRT)
+            if not (8 <= dt.astimezone(BRT).hour < 18):
+                continue
             ohlc = [
                 (0, float(row["Open"])),
                 (15, float(row["High"])),
