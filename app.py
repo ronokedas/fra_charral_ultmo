@@ -1661,6 +1661,205 @@ def fetch_calendar():
     return events, verified
 
 
+# ============================================================
+# Backtest novembro/2026: parâmetros históricos de um pregão
+# Fontes públicas: brapi (WDOZ26 ajuste/máx/mín), Yahoo
+# (BRL=X fechamento e DXY 08:50) e BCB SGS 12 (TaxaDI).
+# ============================================================
+_BACKTEST_CACHE = {}
+
+
+def _yahoo_chart(symbol, inicio, fim, intervalo):
+    from urllib.parse import quote
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/"
+        f"{quote(symbol, safe='')}?period1={int(inicio.timestamp())}"
+        f"&period2={int(fim.timestamp())}&interval={intervalo}"
+        f"&includePrePost=false"
+    )
+    r = requests.get(url, timeout=20, headers=HEADERS)
+    r.raise_for_status()
+    result = (r.json().get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    dados = result[0]
+    quote_dados = (dados.get("indicators") or {}).get("quote") or [{}]
+    closes = quote_dados[0].get("close") or []
+    return [
+        (datetime.fromtimestamp(ts, BRT), close)
+        for ts, close in zip(dados.get("timestamp") or [], closes)
+        if close is not None
+    ]
+
+
+def parametros_historicos_novembro(dia):
+    """Parâmetros do Charral para um pregão de novembro/2026."""
+    if dia in _BACKTEST_CACHE:
+        return _BACKTEST_CACHE[dia]
+    operacao = date(2026, 11, dia)
+    if not dia_util_b3(operacao):
+        return {"ok": False, "erro": f"{operacao:%d/%m/%Y} não é dia útil B3"}
+    referencia = ultimo_dia_util(operacao)
+    erros = []
+    fontes = {}
+
+    # WDOZ26: ajuste (DOLAnterior) e extremos do pregão anterior.
+    dol = maxima_ant = minima_ant = None
+    try:
+        r = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={
+                "symbol": "WDOZ26",
+                "startDate": (referencia - timedelta(days=10)).isoformat(),
+                "endDate": referencia.isoformat(),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        historico = ((r.json().get("future") or {}).get("history")) or []
+        for item in historico:
+            item_data = datetime.fromtimestamp(item["date"], UTC).date()
+            if item_data == referencia and item.get("settlement"):
+                dol = round(float(item["settlement"]))
+                maxima_ant = float(item["high"]) if item.get("high") else None
+                minima_ant = float(item["low"]) if item.get("low") else None
+                fontes["DOLAnterior"] = "brapi WDOZ26 · preço de ajuste"
+                fontes["extremos"] = "brapi WDOZ26 · máxima/mínima"
+                break
+    except Exception as e:
+        erros.append(f"WDOZ26: {e}")
+    if dol is None:
+        erros.append("DOLAnterior não encontrado")
+    if maxima_ant is None or minima_ant is None:
+        erros.append("extremos do dia anterior não encontrados")
+
+    # USDComercial: fechamento diário BRL=X do pregão anterior.
+    # O timestamp diário do Yahoo cai às 21h BRT da véspera.
+    comercial = None
+    try:
+        serie = _yahoo_chart(
+            "BRL=X",
+            datetime.combine(referencia - timedelta(days=10), dtime(0), BRT),
+            datetime.combine(referencia + timedelta(days=2), dtime(0), BRT),
+            "1d",
+        )
+        for ts, close in serie:
+            if ts.date() + timedelta(days=1) == referencia:
+                comercial = round(close * 1000)
+                fontes["USDComercial"] = "Yahoo BRL=X · fechamento diário"
+    except Exception as e:
+        erros.append(f"BRL=X: {e}")
+    if comercial is None:
+        erros.append("USDComercial não encontrado")
+
+    # TaxaDI: CDI diário BCB SGS 12 até o pregão anterior.
+    taxa = None
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados",
+            params={
+                "formato": "json",
+                "dataInicial": (referencia - timedelta(days=15)).strftime("%d/%m/%Y"),
+                "dataFinal": referencia.strftime("%d/%m/%Y"),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        dados = r.json()
+        if dados:
+            diaria = float(dados[-1]["valor"]) / 100
+            taxa = round(((1 + diaria) ** 252 - 1) * 100, 3)
+            fontes["TaxaDI"] = f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
+    except Exception as e:
+        erros.append(f"TaxaDI: {e}")
+    if taxa is None:
+        erros.append("TaxaDI não encontrada")
+
+    # DXY0855: vela 5m 08:50–08:55 do dia vs fechamento anterior.
+    dxy = None
+    try:
+        diarios = _yahoo_chart(
+            "DX-Y.NYB",
+            datetime.combine(operacao - timedelta(days=10), dtime(0), BRT),
+            datetime.combine(operacao + timedelta(days=1), dtime(0), BRT),
+            "1d",
+        )
+        anteriores = [c for ts, c in diarios if ts.date() < operacao]
+        intraday = _yahoo_chart(
+            "DX-Y.NYB",
+            datetime.combine(operacao - timedelta(days=2), dtime(0), BRT),
+            datetime.combine(operacao, dtime(9, 30), BRT),
+            "5m",
+        )
+        limite = datetime.combine(operacao, dtime(8, 50), BRT)
+        disponiveis = [(ts, c) for ts, c in intraday if ts <= limite]
+        if anteriores and disponiveis:
+            ts_vela, close_vela = disponiveis[-1]
+            dxy = round((close_vela / anteriores[-1] - 1) * 100, 2)
+            fontes["DXY0855"] = (
+                "Yahoo DX-Y.NYB · vela 08:50–08:55 BRT"
+                if ts_vela == limite else
+                f"Yahoo DX-Y.NYB · último preço até 08:55 "
+                f"({ts_vela:%d/%m %H:%M} BRT, feriado EUA)"
+            )
+    except Exception as e:
+        erros.append(f"DXY: {e}")
+    if dxy is None:
+        erros.append("DXY0855 não encontrado")
+
+    # Dias úteis restantes no mês após o pregão (a fórmula geral
+    # zera no primeiro pregão do mês, cuja base é do mês anterior).
+    dias_di = sum(
+        1 for d in range(operacao.day + 1, 31)
+        if _valid_day(operacao.year, operacao.month, d)
+        and dia_util_b3(date(operacao.year, operacao.month, d))
+    )
+    parametros = {
+        "DOLAnterior": dol,
+        "DXY0855": dxy,
+        "TaxaDI": taxa,
+        "USDComercial": comercial,
+        "DiasDI": dias_di,
+    }
+    niveis = None
+    if all(v is not None for v in parametros.values()):
+        niveis = compute_levels({
+            "dxyFinal": True,
+            "items": [{"key": k, "value": v} for k, v in parametros.items()],
+        })
+    extremos = None
+    if maxima_ant is not None and minima_ant is not None:
+        extremos = {
+            "maximaAnterior": maxima_ant,
+            "minimaAnterior": minima_ant,
+            "niveis": {
+                "extremo1Superior": round(maxima_ant - 7.0, 1),
+                "extremo1Inferior": round(minima_ant + 7.0, 1),
+                "extremo2Superior": round(maxima_ant + 11.0, 1),
+                "extremo2Inferior": round(minima_ant - 11.0, 1),
+                "extremo3Superior": round(maxima_ant + 14.5, 1),
+                "extremo3Inferior": round(minima_ant - 14.5, 1),
+            },
+        }
+    resultado = {
+        "ok": not erros,
+        "servico": "Charral - parametros historicos novembro/2026",
+        "contrato": "WDOZ26",
+        "diaOperacao": operacao.strftime("%d/%m/%Y"),
+        "operacaoIso": operacao.isoformat(),
+        "dia": operacao.day, "mes": operacao.month, "ano": operacao.year,
+        "referencia": referencia.strftime("%d/%m/%Y"),
+        "parametros": parametros,
+        "extremos": extremos,
+        "niveis": niveis,
+        "fontes": fontes,
+        "erros": erros,
+    }
+    if resultado["ok"]:
+        _BACKTEST_CACHE[dia] = resultado
+    return resultado
+
+
 def agenda_state(events, verified, now_brt):
     now_utc = datetime.now(UTC)
     upcoming = []
@@ -1878,6 +2077,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "not found"}, 404)
         elif self.path == "/health":
             self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
+        elif self.path.startswith("/api/backtest-novembro"):
+            # Parâmetros históricos de novembro/2026 para o robô de
+            # replay (público, somente leitura, sem segredos).
+            from urllib.parse import parse_qs, urlparse
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                dia_bt = int((query.get("dia") or ["0"])[0])
+                if not 1 <= dia_bt <= 30:
+                    raise ValueError
+            except ValueError:
+                self._json({"ok": False, "erro": "informe ?dia=1..30"}, 400)
+                return
+            resultado_bt = parametros_historicos_novembro(dia_bt)
+            self._json(resultado_bt, 200 if resultado_bt.get("ok") else 502)
         elif self.path in ("/api/parametros.json", "/api/parametros"):
             # API pública e somente leitura para o .bat compartilhável:
             # só os parâmetros do indicador, sem viés, níveis, agenda,
