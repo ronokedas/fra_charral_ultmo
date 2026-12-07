@@ -885,11 +885,13 @@ def calibrar_basis(mesa, basis_congelado):
             mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
         if datetime.fromtimestamp(ts, BRT).date() != datetime.now(BRT).date():
             return _BASIS_LIVE[0]
+        ini = datetime.fromtimestamp(ts - 300, UTC).isoformat()
+        fim = datetime.fromtimestamp(ts + 300, UTC).isoformat()
         conn = sqlite3.connect(DATA_DIR / "sischarral.db")
         row = conn.execute(
             "SELECT price FROM price_log WHERE ts BETWEEN ? AND ? "
-            "ORDER BY ABS(ts - ?) LIMIT 1",
-            (ts - 300, ts + 300, ts)).fetchone()
+            "ORDER BY ts LIMIT 1",
+            (ini, fim)).fetchone()
         conn.close()
         if not row:
             return _BASIS_LIVE[0]
