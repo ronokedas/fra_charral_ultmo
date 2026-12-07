@@ -1878,6 +1878,61 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "not found"}, 404)
         elif self.path == "/health":
             self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
+        elif self.path in ("/api/parametros.json", "/api/parametros"):
+            # API pública e somente leitura para o .bat compartilhável:
+            # só os parâmetros do indicador, sem viés, níveis, agenda,
+            # configurações ou qualquer segredo. Sem chave nem sessão.
+            with LOCK:
+                params = STATE.get("params") or {}
+                vtc = STATE.get("vtc") or {}
+            valores = {item.get("key"): item.get("value")
+                       for item in params.get("items") or []}
+            dxy_final = bool(params.get("dxyFinal"))
+            operacao_iso = params.get("operacaoIso") or ""
+            dia = mes = ano = None
+            try:
+                data_op = datetime.fromisoformat(operacao_iso).date()
+                dia, mes, ano = data_op.day, data_op.month, data_op.year
+            except Exception:
+                pass
+            config = load_config()
+            vtc_fechado = vtc.get("status") == "fechado"
+            vtc_params = None
+            if vtc_fechado:
+                vtc_params = {
+                    "VTC_Ptax": vtc.get("ptax"),
+                    "VTC_FRP0": vtc.get("frp0"),
+                    "VTC_Stress": config.get("vtcStress", 10),
+                    "VTC_DeltaBaixa": config.get("vtcDeltaBaixa", 0.0045),
+                    "VTC_DeltaAlta": config.get("vtcDeltaAlta", 0.005),
+                }
+            self._json({
+                "ok": True,
+                "servico": "Charral - parametros publicos do indicador",
+                "versao": 1,
+                "diaOperacao": params.get("diaOperacao"),
+                "operacaoIso": operacao_iso or None,
+                "dia": dia, "mes": mes, "ano": ano,
+                "atualizadoEm": params.get("atualizadoEm"),
+                "dxyFinal": dxy_final,
+                "dxyColetadoEm": params.get("dxyColetadoEm"),
+                "parametros": {
+                    "DOLAnterior": valores.get("DOLAnterior"),
+                    # Antes das 08:55 o DXY do dia ainda não existe:
+                    # vai nulo para nenhum cliente usar valor provisório.
+                    "DXY0855": valores.get("DXY0855") if dxy_final else None,
+                    "TaxaDI": valores.get("TaxaDI"),
+                    "USDComercial": valores.get("USDComercial"),
+                    "DiasDI": valores.get("DiasDI"),
+                },
+                "vtc": {
+                    "status": vtc.get("status") or "aguardando",
+                    "fechado": vtc_fechado,
+                    "fechaEm": vtc.get("fechaEm") or "10:15 BRT",
+                    "fechadoEm": vtc.get("fechadoEm"),
+                    "parametros": vtc_params,
+                },
+            })
         elif self.path == "/api/config":
             if not _require_admin(self):
                 return
