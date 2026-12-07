@@ -213,7 +213,8 @@
     .config-input{font-size:16px;min-height:48px}
     .ajuste-input{font-size:16px;min-height:44px}
     input[type="checkbox"]{width:20px;height:20px;vertical-align:-4px}
-    #scoreCanvas{height:150px}
+    #scoreCanvas{height:90px}
+    #priceCanvas{height:280px !important}
     .touch-row{gap:6px 12px;font-size:13.5px}
   }
   @media(max-width:420px){
@@ -260,6 +261,7 @@
       <a href="#niveis">Níveis</a>
       <a href="#extremos">Extremos</a>
       <a href="#vtc">VTC</a>
+      <a href="#grafico">Gráfico</a>
       <a href="#confluencias">Análise</a>
       <a href="#parametros">Dados</a>
       <a href="#configuracoes">Configurações</a>
@@ -376,14 +378,29 @@
       <div class="levels" id="vtcGrid"></div>
     </section>
 
+
+    <section class="card" id="grafico">
+      <div class="section-head">
+        <div>
+          <div class="section-title">GRÁFICO WDO ESTIMADO AO VIVO</div>
+          <p class="sub" style="margin:4px 0 0">Spot ao vivo + basis, atualizado a cada minuto, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência.</p>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn chart-window" data-window="60">1h</button>
+          <button class="btn chart-window" data-window="180">3h</button>
+          <button class="btn chart-window" data-window="0">Pregão</button>
+        </div>
+      </div>
+      <canvas id="priceCanvas" width="1400" height="620" style="width:100%;height:340px;display:block;margin-top:10px"></canvas>
+      <div class="section-title" style="margin-top:16px;font-size:14px">VIÉS NO PREGÃO</div>
+      <canvas id="scoreCanvas" width="1200" height="240" style="width:100%;height:110px;display:block;margin-top:6px"></canvas>
+    </section>
+
     <section class="card" id="confluencias">
       <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
       <p class="sub" style="margin:4px 0 0">Pressão sobre o dólar (WDO). Peso e contribuição de cada sinal no score.</p>
       <div id="pairCard"></div>
       <div class="groups" id="groupsGrid"></div>
-      <div class="section-title" style="margin-top:20px;font-size:16px">LINHA DO VIÉS NO PREGÃO</div>
-      <p class="sub" style="margin:4px 0 0">Score de −100 (vendido) a +100 (comprado) ao longo do dia.</p>
-      <canvas id="scoreCanvas" width="1200" height="360"></canvas>
     </section>
 
     <section class="card" id="agendaCard">
@@ -795,6 +812,7 @@ async function load(){
     renderTouches(s.touches);
     drawScoreLine(s.scoreHistory);
     updateMobileSummary(s);
+    drawPriceChart(s);
     $("footer").textContent =
       `Charral · atualizado ${s.updatedAt || "—"} · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema`;
   }catch(e){
@@ -1085,7 +1103,7 @@ const spy = new IntersectionObserver(entries => {
       a.classList.toggle("active", a.dataset.target === e.target.id));
   });
 }, {rootMargin: "-30% 0px -55% 0px"});
-["biasCard","niveis","extremos","vtc","agendaCard","configuracoes"]
+["biasCard","niveis","extremos","vtc","grafico","agendaCard","configuracoes"]
   .forEach(id => { const el = $(id); if(el) spy.observe(el); });
 
 // manter tela acesa (celular na mesa durante o pregão)
@@ -1111,6 +1129,120 @@ function buzz(){
   if(navigator.vibrate) navigator.vibrate([180, 80, 180]);
 }
 
+
+let chartWindow = Number(localStorage.getItem("charralChartWindow") || 180);
+document.querySelectorAll(".chart-window").forEach(btn => {
+  btn.onclick = () => {
+    chartWindow = Number(btn.dataset.window);
+    localStorage.setItem("charralChartWindow", chartWindow);
+    if(lastState) drawPriceChart(lastState);
+  };
+});
+
+const LEVEL_COLORS = {
+  maxima:"#fb3c46", minima:"#34d399", precoJusto:"#fbbf24", abertura:"#38bdf8",
+  ext1Sup:"#c084fc", ext2Sup:"#c084fc", ext3Sup:"#c084fc",
+  ext1Inf:"#60a5fa", ext2Inf:"#60a5fa", ext3Inf:"#60a5fa",
+  vtcResAlta:"#ef4444", vtcResBaixa:"#fb923c",
+  vtcSupBaixa:"#38bdf8", vtcSupAlta:"#3b82f6",
+};
+
+function drawPriceChart(s){
+  const canvas = $("priceCanvas");
+  if(!canvas) return;
+  document.querySelectorAll(".chart-window").forEach(btn => {
+    btn.style.borderColor =
+      Number(btn.dataset.window) === chartWindow ? "var(--gold)" : "";
+    btn.style.color =
+      Number(btn.dataset.window) === chartWindow ? "var(--gold2)" : "";
+  });
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  let points = s.priceHistory || [];
+  if(chartWindow && points.length){
+    const cutoff = points[points.length-1].epoch - chartWindow * 60;
+    points = points.filter(p => p.epoch >= cutoff);
+  }
+  if(points.length < 2){
+    ctx.fillStyle = "#93a7bd"; ctx.font = "30px system-ui";
+    ctx.fillText("Coletando preço do pregão…", 60, H/2);
+    return;
+  }
+  const prices = points.map(p => p.price);
+  let lo = Math.min(...prices), hi = Math.max(...prices);
+  const pad = Math.max(12, (hi - lo) * 0.18);
+  lo -= pad; hi += pad;
+  const left = 84, right = W - 300, top = 26, bottom = H - 52;
+  const x = i => left + (i / (points.length - 1)) * (right - left);
+  const y = v => top + (hi - v) / (hi - lo) * (bottom - top);
+
+  // grade horizontal
+  ctx.font = "22px system-ui";
+  for(let i = 0; i <= 4; i++){
+    const v = lo + (hi - lo) * i / 4;
+    ctx.strokeStyle = "#1b2c42"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(right, y(v)); ctx.stroke();
+    ctx.fillStyle = "#93a7bd";
+    ctx.fillText(fmt(v,0), 8, y(v) + 7);
+  }
+  // horários
+  ctx.fillStyle = "#93a7bd";
+  [0, 0.25, 0.5, 0.75, 1].forEach(f => {
+    const i = Math.min(points.length - 1, Math.round(f * (points.length - 1)));
+    ctx.fillText(points[i].time, x(i) - 28, H - 14);
+  });
+
+  const levels = (s.levelsAll || []).filter(l => l.value >= lo && l.value <= hi);
+  // zonas de confluência sombreadas
+  const drawnZones = [];
+  levels.filter(l => l.confluence >= 2).forEach(l => {
+    const near = levels.filter(o => Math.abs(o.value - l.value) <= 7);
+    const zLo = Math.min(...near.map(o => o.value));
+    const zHi = Math.max(...near.map(o => o.value));
+    if(drawnZones.some(z => Math.abs(z - l.value) <= 7)) return;
+    drawnZones.push(l.value);
+    ctx.fillStyle = "rgba(245,185,33,0.13)";
+    ctx.fillRect(left, y(zHi), right - left, Math.max(6, y(zLo) - y(zHi)));
+  });
+  // linhas dos níveis
+  levels.forEach(l => {
+    ctx.strokeStyle = LEVEL_COLORS[l.key] || "#93a7bd";
+    ctx.lineWidth = l.confluence >= 2 ? 3 : 2;
+    ctx.setLineDash(l.group === "paridade" ? [] : [10, 8]);
+    ctx.beginPath(); ctx.moveTo(left, y(l.value)); ctx.lineTo(right, y(l.value)); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  // rótulos dos níveis à direita, sem sobrepor
+  const labels = [...levels].sort((a,b) => y(a.value) - y(b.value));
+  let lastLabelY = -100;
+  labels.forEach(l => {
+    let ly = Math.max(y(l.value) + 7, lastLabelY + 30);
+    lastLabelY = ly;
+    ctx.fillStyle = LEVEL_COLORS[l.key] || "#93a7bd";
+    ctx.font = (l.confluence >= 2 ? "bold " : "") + "22px system-ui";
+    ctx.fillText(
+      `${l.confluence >= 2 ? "🔥 " : ""}${l.name} ${fmt(l.value,1)}`,
+      right + 14, ly);
+  });
+
+  // linha do preço
+  const up = prices[prices.length-1] >= prices[0];
+  ctx.strokeStyle = up ? "#4ade80" : "#f87171";
+  ctx.lineWidth = 4; ctx.beginPath();
+  points.forEach((p, i) => {
+    if(i === 0) ctx.moveTo(x(i), y(p.price));
+    else ctx.lineTo(x(i), y(p.price));
+  });
+  ctx.stroke();
+  const last = points[points.length-1];
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(x(points.length-1), y(last.price), 8, 0, 7); ctx.fill();
+  ctx.fillStyle = up ? "#4ade80" : "#f87171";
+  ctx.font = "bold 30px system-ui";
+  ctx.fillText(fmt(last.price,0), right - 96, Math.max(34, y(last.price) - 18));
+}
+
 function tickDxyCountdown(){
   const el = $("dxyCountdown");
   if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
@@ -1133,6 +1265,7 @@ setInterval(load, 30000);
   <a href="#niveis" data-target="niveis"><span class="ic">≣</span>Níveis</a>
   <a href="#extremos" data-target="extremos"><span class="ic">↕</span>Extremos</a>
   <a href="#vtc" data-target="vtc"><span class="ic">◈</span>VTC</a>
+  <a href="#grafico" data-target="grafico"><span class="ic">∿</span>Gráfico</a>
   <a href="#agendaCard" data-target="agendaCard"><span class="ic">◷</span>Agenda</a>
   <a href="#configuracoes" data-target="configuracoes"><span class="ic">⚙</span>Config</a>
 </nav>

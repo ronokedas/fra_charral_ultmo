@@ -898,6 +898,9 @@ def price_loop():
                 STATE["extremos"] = extremos
                 STATE["vtc"] = vtc
                 STATE["levelsAll"] = items
+            if estimado and levels:
+                backfill_price_history(levels.get("basis") or 0)
+                log_price(estimado)
             evaluate_level_alerts(estimado, levels, bias_now, items)
             update_touch_outcomes(estimado)
             maybe_preopen(params, levels, bias_now, agenda_now)
@@ -906,6 +909,94 @@ def price_loop():
         time.sleep(15)
 
 
+
+
+
+# ============================================================
+# HISTÓRICO DE PREÇO ESTIMADO (gráfico ao vivo, 1 ponto/min)
+# ============================================================
+_LAST_PRICE_LOG = [0.0]
+
+
+def log_price(price):
+    if not price or time.time() - _LAST_PRICE_LOG[0] < 55:
+        return
+    _LAST_PRICE_LOG[0] = time.time()
+    try:
+        conn = _db()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS price_log "
+            "(ts TEXT, price REAL)"
+        )
+        conn.execute(
+            "INSERT INTO price_log (ts, price) VALUES (?, ?)",
+            (datetime.now(UTC).isoformat(), price),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[price-log] {e}", flush=True)
+
+
+def backfill_price_history(basis):
+    """Preenche o dia com spot Yahoo 5m + basis, se ainda não há pontos."""
+    try:
+        conn = _db()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
+        )
+        today = datetime.now(BRT).date()
+        rows = conn.execute(
+            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 1"
+        ).fetchone()
+        if rows and datetime.fromisoformat(rows[0]).astimezone(BRT).date() == today:
+            conn.close()
+            return
+        hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
+        if hist is None or hist.empty:
+            conn.close()
+            return
+        for ts, row in hist.iterrows():
+            dt = ts.to_pydatetime()
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=BRT)
+            if dt.astimezone(BRT).date() != today:
+                continue
+            conn.execute(
+                "INSERT INTO price_log (ts, price) VALUES (?, ?)",
+                (dt.astimezone(UTC).isoformat(),
+                 round(float(row["Close"]) * 1000 + basis, 1)),
+            )
+        conn.commit()
+        conn.close()
+        print("[price-log] backfill do dia concluído", flush=True)
+    except Exception as e:
+        print(f"[price-log] backfill: {e}", flush=True)
+
+
+def price_history():
+    try:
+        conn = _db()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
+        )
+        rows = conn.execute(
+            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 1500"
+        ).fetchall()
+        conn.close()
+        today = datetime.now(BRT).date()
+        points = []
+        for ts, price in reversed(rows):
+            dt = datetime.fromisoformat(ts).astimezone(BRT)
+            if dt.date() == today:
+                points.append({
+                    "time": dt.strftime("%H:%M"),
+                    "epoch": int(dt.timestamp()),
+                    "price": price,
+                })
+        return points
+    except Exception:
+        return []
 
 
 # ============================================================
@@ -1776,6 +1867,7 @@ class Handler(BaseHTTPRequestHandler):
             }
             snapshot["touches"] = recent_touches()
             snapshot["scoreHistory"] = score_history()
+            snapshot["priceHistory"] = price_history()
             snapshot["nowBrt"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
             self._json(snapshot)
         else:
