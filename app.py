@@ -500,21 +500,30 @@ def buscar_dxy_0855(dia_operacao):
     if prev_close is None or prev_close <= 0:
         return None, None
     try:
-        hist = yf.Ticker("DX-Y.NYB").history(period="2d", interval="5m")
+        hist = yf.Ticker("DX-Y.NYB").history(period="5d", interval="5m")
         if hist is not None and not hist.empty:
+            candidatos = []
             for i, r in hist.iterrows():
                 ib = i.astimezone(BRT)
-                if ib.date() == dia_operacao and ib.time() == dtime(8, 50):
-                    close = float(r["Close"])
-                    if close > 0:
-                        var = round((close / prev_close - 1) * 100, 2)
-                        fonte = (
-                            f"Yahoo 5m · vela 08:50–08:55 BRT close={close:.3f} "
-                            f"· fech. {prev_data:%d/%m}={prev_close:.3f}"
-                        )
-                        return var, fonte
-    except Exception:
-        pass
+                if ib.date() == dia_operacao and dtime(8, 35) <= ib.time() <= dtime(8, 55):
+                    candidatos.append((ib, float(r["Close"])))
+            if candidatos:
+                # vela que fecha às 08:55: início 08:50; se o Yahoo
+                # alinhar diferente, usa a mais próxima de 08:50
+                alvo_dt = datetime.combine(dia_operacao, dtime(8, 50), tzinfo=BRT)
+                ib, close = min(candidatos,
+                                key=lambda c: abs((c[0] - alvo_dt).total_seconds()))
+                if close > 0:
+                    var = round((close / prev_close - 1) * 100, 2)
+                    fonte = (
+                        f"Yahoo 5m · vela {ib:%H:%M} BRT close={close:.3f} "
+                        f"· fech. {prev_data:%d/%m}={prev_close:.3f}"
+                    )
+                    print(f"[dxy] capturado {var} ({fonte})", flush=True)
+                    return var, fonte
+            print("[dxy] vela 08:50 ainda não disponível no Yahoo", flush=True)
+    except Exception as e:
+        print(f"[dxy] erro na coleta: {e}", flush=True)
     return None, None
 
 
