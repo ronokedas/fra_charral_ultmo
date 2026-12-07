@@ -288,24 +288,7 @@
     <h1>Visão operacional</h1>
     <p class="sub">Confluências internacionais, parâmetros do indicador e agenda — numa página só, sem candles.</p>
 
-    <section class="card neu" id="biasCard">
-      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
-      <div class="bias-head">
-        <div>
-          <div class="bias-label" id="biasLabel">CARREGANDO…</div>
-          <div class="bias-meta" id="biasMeta">coletando cotações</div>
-        </div>
-        <div class="bias-score" id="biasScore">—</div>
-      </div>
-      <div class="bar"><div class="marker" id="biasMarker" style="left:50%"></div></div>
-      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
-      <div class="reasons">
-        <div><b id="favorTitle">A favor:</b><span id="favorList">—</span></div>
-        <div><b>Contra:</b><span id="againstList">—</span></div>
-      </div>
-      <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
-    </section>
-
+    <div id="pairCard"></div>
 
     <section class="card" id="preOpenCard" style="display:none;border-color:var(--gold)">
       <div class="section-head">
@@ -404,8 +387,24 @@
     <section class="card" id="confluencias">
       <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
       <p class="sub" style="margin:4px 0 0">Pressão sobre o dólar (WDO). Peso e contribuição de cada sinal no score.</p>
-      <div id="pairCard"></div>
-      <div class="groups" id="groupsGrid"></div>
+    <section class="card neu" id="biasCard">
+      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
+      <div class="bias-head">
+        <div>
+          <div class="bias-label" id="biasLabel">CARREGANDO…</div>
+          <div class="bias-meta" id="biasMeta">coletando cotações</div>
+        </div>
+        <div class="bias-score" id="biasScore">—</div>
+      </div>
+      <div class="bar"><div class="marker" id="biasMarker" style="left:50%"></div></div>
+      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
+      <div class="reasons">
+        <div><b id="favorTitle">A favor:</b><span id="favorList">—</span></div>
+        <div><b>Contra:</b><span id="againstList">—</span></div>
+      </div>
+      <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
+    </section>
+      <div class="groups" id="groupsGrid" style="margin-top:14px"></div>
     </section>
 
     <section class="card" id="agendaCard">
