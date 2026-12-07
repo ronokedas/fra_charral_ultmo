@@ -939,7 +939,7 @@ def log_price(price):
 
 
 def backfill_price_history(basis):
-    """Preenche o dia com spot Yahoo 5m + basis, se ainda não há pontos."""
+    """Preenche o dia com velas M1 do spot Yahoo + basis (OHLC por minuto)."""
     try:
         conn = _db()
         conn.execute(
@@ -947,31 +947,47 @@ def backfill_price_history(basis):
         )
         today = datetime.now(BRT).date()
         rows = conn.execute(
-            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 1"
-        ).fetchone()
-        if rows and datetime.fromisoformat(rows[0]).astimezone(BRT).date() == today:
+            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 400"
+        ).fetchall()
+        today_rows = [
+            r for r in rows
+            if datetime.fromisoformat(r[0]).astimezone(BRT).date() == today
+        ]
+        if len(today_rows) >= 240:
             conn.close()
             return
-        hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
+        hist = yf.Ticker("BRL=X").history(period="1d", interval="1m")
         if hist is None or hist.empty:
             conn.close()
             return
+        # substitui os pontos esparsos do dia pela série M1 completa
+        for (ts,) in today_rows:
+            conn.execute("DELETE FROM price_log WHERE ts = ?", (ts,))
         for ts, row in hist.iterrows():
             dt = ts.to_pydatetime()
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=BRT)
             if dt.astimezone(BRT).date() != today:
                 continue
-            conn.execute(
-                "INSERT INTO price_log (ts, price) VALUES (?, ?)",
-                (dt.astimezone(UTC).isoformat(),
-                 round(float(row["Close"]) * 1000 + basis, 1)),
-            )
+            ohlc = [
+                (0, float(row["Open"])),
+                (15, float(row["High"])),
+                (30, float(row["Low"])),
+                (45, float(row["Close"])),
+            ]
+            for offset, value in ohlc:
+                point_dt = dt + timedelta(seconds=offset)
+                conn.execute(
+                    "INSERT INTO price_log (ts, price) VALUES (?, ?)",
+                    (point_dt.astimezone(UTC).isoformat(),
+                     round(value * 1000 + basis, 1)),
+                )
         conn.commit()
         conn.close()
-        print("[price-log] backfill do dia concluído", flush=True)
+        print("[price-log] backfill M1 do dia concluído", flush=True)
     except Exception as e:
         print(f"[price-log] backfill: {e}", flush=True)
+
 
 
 def price_history():

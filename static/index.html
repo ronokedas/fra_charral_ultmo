@@ -1270,7 +1270,7 @@ function drawPriceChart(s){
     const yOpen = y(c.open), yClose = y(c.close);
     ctx.fillStyle = color;
     ctx.fillRect(cx - bodyW/2, Math.min(yOpen, yClose), bodyW,
-                 Math.max(3, Math.abs(yClose - yOpen)));
+                 Math.max(5, Math.abs(yClose - yOpen)));
   });
   const up = prices[prices.length-1] >= prices[0];
   const last = points[points.length-1];
