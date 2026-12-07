@@ -1467,6 +1467,27 @@ function drawPriceChart(s){
     hoverCandle = null;
     if(lastState) drawPriceChart(lastState);
   });
+  // fallback mouse clássico (alguns ambientes não emitem pointermove)
+  canvas.addEventListener("mousedown", e => {
+    if(pointers.size) return;
+    dragging = {x: e.clientX, start: chartView.start, end: chartView.end};
+    canvas.style.cursor = "grabbing";
+  });
+  window.addEventListener("mousemove", e => {
+    if(!dragging || pointers.size) return;
+    const range = dragging.end - dragging.start;
+    const dt = -(e.clientX - dragging.x) / plotWidth() * range;
+    chartView.start = dragging.start + dt;
+    chartView.end = dragging.end + dt;
+    clampView();
+    if(lastState) drawPriceChart(lastState);
+  });
+  window.addEventListener("mouseup", () => {
+    if(pointers.size === 0){
+      dragging = null;
+      canvas.style.cursor = "grab";
+    }
+  });
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
     zoomAt(timeAt(e.clientX), e.deltaY > 0 ? 1.16 : 0.86);
