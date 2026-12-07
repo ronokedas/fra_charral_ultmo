@@ -871,6 +871,37 @@ def fetch_mesa_futuro():
         return None
 
 
+_BASIS_LIVE = [None]
+
+
+def calibrar_basis(mesa, basis_congelado):
+    """Basis real do dia: futuro B3 (atrasado 15 min) menos o spot
+    daquele mesmo horário, tirado do histórico de preço estimado.
+    Sem isso o preço estimado fica ~15 pts fora e gera toque falso."""
+    try:
+        if not mesa or not mesa.get("preco") or not mesa.get("ultimoNegocioEm"):
+            return _BASIS_LIVE[0]
+        ts = datetime.fromisoformat(
+            mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
+        if datetime.fromtimestamp(ts, BRT).date() != datetime.now(BRT).date():
+            return _BASIS_LIVE[0]
+        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+        row = conn.execute(
+            "SELECT price FROM price_log WHERE ts BETWEEN ? AND ? "
+            "ORDER BY ABS(ts - ?) LIMIT 1",
+            (ts - 300, ts + 300, ts)).fetchone()
+        conn.close()
+        if not row:
+            return _BASIS_LIVE[0]
+        spot_entao = row[0] - (basis_congelado or 0)
+        basis = mesa["preco"] - spot_entao
+        if 0 <= basis <= 120:
+            _BASIS_LIVE[0] = round(basis, 1)
+    except Exception as e:
+        print(f"[basis] {e}", flush=True)
+    return _BASIS_LIVE[0]
+
+
 def price_loop():
     mesa = None
     cycle = 0
@@ -886,8 +917,12 @@ def price_loop():
                 params = STATE.get("params")
             levels = compute_levels(params)
             estimado = None
+            basis_usado = levels["basis"] if levels else None
             if spot and levels:
-                estimado = round(spot["bid"] * 1000 + levels["basis"])
+                basis_live = calibrar_basis(mesa, levels["basis"])
+                if basis_live is not None:
+                    basis_usado = basis_live
+                estimado = round(spot["bid"] * 1000 + basis_usado)
             with LOCK:
                 bias_now = STATE.get("bias")
                 agenda_now = STATE.get("agenda")
@@ -895,7 +930,7 @@ def price_loop():
                 STATE["price"] = {
                     "spot": round(spot["bid"] * 1000, 1) if spot else None,
                     "spotTimestamp": spot["timestamp"] if spot else None,
-                    "basis": levels["basis"] if levels else None,
+                    "basis": basis_usado,
                     "estimadoWdo": estimado,
                     "mesa": mesa,
                     "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
@@ -1424,6 +1459,10 @@ def evaluate_level_alerts(price, levels, bias, items=None):
     o navegador fechado. A voz continua no navegador."""
     if not price or not levels:
         return
+    agora = datetime.now(BRT)
+    if (not dia_util_b3(agora.date()) or levels.get("provisorio")
+            or not (dtime(8, 55) <= agora.time() <= dtime(17, 30))):
+        return
     config = load_config()
     approach = max(1, int(config.get("approachDistance") or 5))
     touch_messages = []
@@ -1456,7 +1495,7 @@ def evaluate_level_alerts(price, levels, bias, items=None):
             st["approachArmed"] = dist > approach + 5
             st["lastPrice"] = price
             continue
-        if dist > 10:
+        if dist > 15:
             st["armed"] = True
         if dist > approach + 5:
             st["approachArmed"] = True
@@ -1475,31 +1514,30 @@ def evaluate_level_alerts(price, levels, bias, items=None):
             f"({(bias or {}).get('score', 0):+d})"
         )
         prov = " (nível provisório)" if levels.get("provisorio") else ""
-        if touching and alert_ok and st["armed"] and now - st["last"] > 600:
+        if touching and alert_ok and st["armed"] and now - st["last"] > 1800:
             st["armed"] = False
             st["approachArmed"] = False
             st["last"] = now
             record_touch(key, value, price, bias, levels.get("provisorio"))
-            touch_messages.append(
-                f"Toque na {name}{prov} — nível {value:.1f} · {verdict}"
-            )
+            touch_messages.append(f"📍 {name}: {value:.0f}")
         elif (
             alert_ok and not touching and dist <= approach and st["approachArmed"]
-            and now - st["last"] > 900
+            and now - st["last"] > 1800
         ):
             st["approachArmed"] = False
             send_whatsapp(
-                f"👀 CHARRAL — Aproximando da {name}{prov}\n"
-                f"Faltam {dist:.0f} pts (nível {value:.1f} · preço estimado {price:.0f})\n"
-                f"{bias_txt} · {verdict}",
+                f"👀 *CHARRAL* — chegando numa marcação\n"
+                f"📍 {name}: {value:.0f} (faltam {dist:.0f} pts)\n"
+                f"Preço agora: ~{price:.0f} · {bias_txt}",
                 "approach",
             )
         st["lastPrice"] = price
     if touch_messages:
         send_whatsapp(
-            "🔔 CHARRAL — " + "\n".join(touch_messages) + "\n"
-            f"Preço estimado {price:.0f} · {bias_txt}\n"
-            "Só aviso de toque — aguarde o gatilho no Profit Pro.",
+            "🔔 *CHARRAL* — tocou marcação\n"
+            + "\n".join(touch_messages) + "\n"
+            f"Preço agora: ~{price:.0f} · {bias_txt}\n"
+            "👉 Só o toque. Entrada é pelo seu gatilho no Profit.",
             "touch",
         )
 
@@ -1519,50 +1557,32 @@ def maybe_news_alert(agenda):
     _alert_sent_save(sent)
     when = "em 15 min" if alert["level"] == "ambar" else "em 5 min"
     send_whatsapp(
-        f"⚠️ CHARRAL — Notícia 3 estrelas {when}\n"
-        f"{ev['title']} ({ev['country']}) às {ev['timeBrt']} BRT\n"
-        f"Forecast {ev['forecast']} · anterior {ev['previous']}\n"
-        f"{alert['text']}.",
+        f"⚠️ *CHARRAL* — notícia forte {when}\n"
+        f"{ev['title']} às {ev['timeBrt']} BRT\n"
+        "👉 Evite abrir ou aumentar posição agora.",
         "news",
     )
 
 
 def build_preopen_summary(params, levels, bias, agenda):
     items = {i["key"]: i["value"] for i in (params or {}).get("items", [])}
-    pair = (bias or {}).get("pairEuropeMxn") or {}
     next_ev = (agenda or {}).get("nextTierA") or {}
     lines = [
-        "🌅 CHARRAL — Pré-abertura",
-        f"Operação {(params or {}).get('diaOperacao', '—')}",
-        f"DXY0855 {items.get('DXY0855', '—')}% · DOLAnterior {items.get('DOLAnterior', '—')} · "
-        f"TaxaDI {items.get('TaxaDI', '—')} · USDComercial {items.get('USDComercial', '—')} · "
-        f"DiasDI {items.get('DiasDI', '—')}",
+        f"🌅 *CHARRAL* — pregão {(params or {}).get('diaOperacao', '—')}",
+        f"Viés: {(bias or {}).get('label', '—')} ({(bias or {}).get('score', 0):+d}/100)",
     ]
     if levels:
         lines.append(
-            f"Níveis: Máxima {levels.get('maxima')} · Abertura {levels.get('abertura')} · "
-            f"Preço Justo {levels.get('precoJusto')} · Mínima {levels.get('minima')}"
-        )
-    if bias:
-        lines.append(
-            f"Viés: {bias.get('label')} ({bias.get('score', 0):+d}/100, "
-            f"concordância {bias.get('concordance')}%)"
-        )
-        if bias.get("favor"):
-            lines.append("A favor: " + " · ".join(bias["favor"]))
-        if bias.get("against"):
-            lines.append("Contra: " + " · ".join(bias["against"]))
-    if pair:
-        lines.append(
-            f"Europa × USD/MXN: {pair.get('label')} "
-            f"(Europa {pair.get('europeChange'):+.2f}% · USD/MXN {pair.get('mxnChange'):+.2f}%)"
-        )
+            f"📍 Máxima {levels.get('maxima'):.0f} · Preço Justo "
+            f"{levels.get('precoJusto'):.0f} · Mínima {levels.get('minima'):.0f}")
+    lines.append(
+        f"Parâmetros: DOL {items.get('DOLAnterior', '—')} · "
+        f"DXY {items.get('DXY0855', '—')}% · DI {items.get('TaxaDI', '—')} · "
+        f"Comercial {items.get('USDComercial', '—')} · Dias {items.get('DiasDI', '—')}")
     if next_ev:
         lines.append(
-            f"Próximo evento 3 estrelas: {next_ev.get('title')} "
-            f"({next_ev.get('country')}) {next_ev.get('timeBrt')} BRT"
-        )
-    lines.append("Probabilidade de cenário, não garantia. Defina stop e tamanho.")
+            f"⚠️ Notícia forte: {next_ev.get('title')} "
+            f"{next_ev.get('timeBrt')} BRT")
     return "\n".join(lines)
 
 
