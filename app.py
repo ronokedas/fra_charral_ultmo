@@ -961,26 +961,19 @@ def backfill_price_history(basis):
         if len(today_rows) >= 240:
             conn.close()
             return
-        hist = yf.Ticker("BRL=X").history(period="1d", interval="1m")
+        hist = yf.Ticker("BRL=X").history(period="5d", interval="1m")
         if hist is None or hist.empty:
             conn.close()
             return
-        today_hist = [
-            ts for ts in hist.index
-            if ts.to_pydatetime().astimezone(BRT).date() == today
-        ]
-        if len(today_hist) < 20:
+        if len(hist) < 20:
             conn.close()
             return
-        # substitui os pontos esparsos do dia pela série M1 completa
-        for (ts,) in today_rows:
-            conn.execute("DELETE FROM price_log WHERE ts = ?", (ts,))
-        for ts, row in hist.iterrows():
+        # substitui os pontos esparsos pela série M1 da última sessão
+        conn.execute("DELETE FROM price_log")
+        for ts, row in hist.tail(1200).iterrows():
             dt = ts.to_pydatetime()
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=BRT)
-            if dt.astimezone(BRT).date() != today:
-                continue
             ohlc = [
                 (0, float(row["Open"])),
                 (15, float(row["High"])),
@@ -1012,16 +1005,15 @@ def price_history():
             "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 6000"
         ).fetchall()
         conn.close()
-        today = datetime.now(BRT).date()
         points = []
         for ts, price in reversed(rows):
             dt = datetime.fromisoformat(ts).astimezone(BRT)
-            if dt.date() == today:
-                points.append({
-                    "time": dt.strftime("%H:%M"),
-                    "epoch": int(dt.timestamp()),
-                    "price": price,
-                })
+            points.append({
+                "time": dt.strftime("%H:%M"),
+                "date": dt.strftime("%d/%m"),
+                "epoch": int(dt.timestamp()),
+                "price": price,
+            })
         return points
     except Exception:
         return []
