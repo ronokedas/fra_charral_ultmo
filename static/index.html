@@ -254,6 +254,27 @@
       <div id="touchesList"><div class="touch-row">Nenhum toque registrado ainda.</div></div>
     </section>
 
+
+    <section class="card" id="extremos">
+      <div class="section-head">
+        <div>
+          <div class="section-title">EXTREMOS DO DIA ANTERIOR</div>
+          <p class="sub" style="margin:4px 0 0" id="extremosSub">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta de toque e aproximação sempre ativo.</p>
+        </div>
+      </div>
+      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr)"></div>
+    </section>
+
+    <section class="card" id="vtc">
+      <div class="section-head">
+        <div>
+          <div class="section-title">VTC — VOLATILIDADE PÓS-PTAX</div>
+          <p class="sub" style="margin:4px 0 0" id="vtcSub">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</p>
+        </div>
+      </div>
+      <div class="levels" id="vtcGrid"></div>
+    </section>
+
     <section class="card" id="confluencias">
       <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
       <p class="sub" style="margin:4px 0 0">Pressão sobre o dólar (WDO). Peso e contribuição de cada sinal no score.</p>
@@ -308,6 +329,19 @@
           <label><input type="checkbox" id="cfgAlertApproach"> Aproximação de nível</label>
           <label><input type="checkbox" id="cfgAlertNews"> Notícia 3 estrelas (15 e 5 min antes)</label>
           <label><input type="checkbox" id="cfgAlertPreOpen"> Resumo de pré-abertura às 08:56</label>
+          <b style="display:block;margin-top:18px">VTC</b>
+          <label>Stress (pontos)
+            <input class="config-input" id="cfgVtcStress" type="number" step="0.5">
+          </label>
+          <label>Delta baixa vol (%)
+            <input class="config-input" id="cfgVtcDeltaBaixa" type="number" step="0.01">
+          </label>
+          <label>Delta alta vol (%)
+            <input class="config-input" id="cfgVtcDeltaAlta" type="number" step="0.01">
+          </label>
+          <label>FRP0 manual (opcional — vazio usa o estimado)
+            <input class="config-input" id="cfgVtcFrp0" type="number" step="0.1" placeholder="ex.: 22.5">
+          </label>
           <label>Distância do alerta de aproximação (pontos)
             <input class="config-input" id="cfgApproachDistance" type="number" min="1" max="50" step="1">
           </label>
@@ -652,6 +686,8 @@ async function load(){
     renderParams(s.params);
     renderLevels(s.price, s.levels, s.bias);
     checkTouch(s.price, s.levels);
+    renderExtremosVtc(s);
+    checkExtraTouch(s);
     renderAgenda(s.agenda);
     renderPreOpen(s.preOpen);
     renderTouches(s.touches);
@@ -661,6 +697,105 @@ async function load(){
   }catch(e){
     $("connPill").innerHTML = `<span class="dot" style="background:var(--red)"></span>SEM CONEXÃO COM O SERVIDOR`;
   }
+}
+
+
+const EXTRA_DEFS = [
+  {key:"ext1Sup", name:"EXT1 SUP −7", phrase:"Toque no extremo um superior", color:"#c084fc"},
+  {key:"ext2Sup", name:"EXT2 SUP +11", phrase:"Toque no extremo dois superior", color:"#c084fc"},
+  {key:"ext3Sup", name:"EXT3 SUP +14,5", phrase:"Toque no extremo três superior", color:"#c084fc"},
+  {key:"ext1Inf", name:"EXT1 INF +7", phrase:"Toque no extremo um inferior", color:"#60a5fa"},
+  {key:"ext2Inf", name:"EXT2 INF −11", phrase:"Toque no extremo dois inferior", color:"#60a5fa"},
+  {key:"ext3Inf", name:"EXT3 INF −14,5", phrase:"Toque no extremo três inferior", color:"#60a5fa"},
+  {key:"vtcResAlta", name:"VTC RES ALTA", phrase:"Toque na resistência alta do VTC", color:"#ef4444"},
+  {key:"vtcResBaixa", name:"VTC RES BAIXA", phrase:"Toque na resistência baixa do VTC", color:"#fb923c"},
+  {key:"vtcSupBaixa", name:"VTC SUP BAIXA", phrase:"Toque no suporte baixo do VTC", color:"#38bdf8"},
+  {key:"vtcSupAlta", name:"VTC SUP ALTA", phrase:"Toque no suporte alto do VTC", color:"#3b82f6"},
+];
+
+function extraCard(def, value, price, item){
+  const dist = (price && price.estimadoWdo && value !== null)
+    ? price.estimadoWdo - value : null;
+  const distText = dist === null ? "aguardando preço" :
+    dist >= 0 ? `${fmt(dist,0)} pts acima do nível` : `${fmt(-dist,0)} pts abaixo do nível`;
+  const conf = item && item.confluence >= 2
+    ? `<span class="context favor">🔥 confluência: ${item.confluenceGroups.join(" + ")}</span>`
+    : `<span class="context neutro">isolado</span>`;
+  return `<div class="level" id="level-${def.key}" style="border-top-color:${def.color}">
+    <div class="lname">${def.name}</div>
+    <div class="lvalue">${value === null ? "---" : fmt(value,1)}</div>
+    <div class="ldist">${distText}</div>
+    ${conf}
+  </div>`;
+}
+
+function renderExtremosVtc(s){
+  const byKey = {};
+  (s.levelsAll || []).forEach(i => byKey[i.key] = i);
+  const ext = s.extremos;
+  if(ext){
+    $("extremosSub").textContent =
+      `Pregão anterior ${ext.referencia || ""}: máxima ${fmt(ext.maximaAnterior,1)} · mínima ${fmt(ext.minimaAnterior,1)}. Alerta sempre ativo.`;
+    $("extremosGrid").innerHTML = EXTRA_DEFS.slice(0,6)
+      .map(d => extraCard(d, ext.levels[d.key], s.price, byKey[d.key])).join("");
+  } else {
+    $("extremosGrid").innerHTML =
+      `<div class="level"><div class="lname">EXTREMOS</div><div class="ldist">aguardando máxima/mínima do pregão anterior</div></div>`;
+  }
+  const vtc = s.vtc || {};
+  if(vtc.status === "fechado"){
+    $("vtcSub").textContent =
+      `PTAX ${fmt(vtc.ptax,1)} + FRP0 ${fmt(vtc.frp0,1)} (${vtc.frp0Fonte}) = base ${fmt(vtc.base,1)} · fechado ${vtc.fechadoEm || ""}. Alerta só com confluência.`;
+    $("vtcGrid").innerHTML = EXTRA_DEFS.slice(6)
+      .map(d => extraCard(d, vtc.levels[d.key], s.price, byKey[d.key])).join("");
+  } else {
+    const msg = vtc.status === "aguardando"
+      ? `Fecha hoje às ${vtc.fechaEm} com a primeira PTAX do BCB.`
+      : vtc.status === "aguardando-ptax"
+        ? "Aguardando o boletim de abertura da PTAX no BCB…"
+        : "Sem pregão hoje — VTC fecha no próximo dia útil às 10:15 BRT.";
+    $("vtcSub").textContent = msg + " Alerta só com confluência — sem ruído.";
+    $("vtcGrid").innerHTML = EXTRA_DEFS.slice(6)
+      .map(d => extraCard(d, null, s.price, null)).join("");
+  }
+}
+
+function checkExtraTouch(s){
+  const price = s.price;
+  if(!price || !price.estimadoWdo) return;
+  const now = price.estimadoWdo;
+  const approachDist = (s.config && s.config.approachDistance) || 5;
+  (s.levelsAll || []).forEach(item => {
+    if(item.group === "paridade") return;
+    const def = EXTRA_DEFS.find(d => d.key === item.key);
+    if(!def) return;
+    const alertOk = item.group === "extremos" ||
+      (item.group === "vtc" && item.confluence >= 2);
+    if(!alertOk) return;
+    const st = touchState[item.key] ||
+      (touchState[item.key] = {armed:true, approachArmed:true, last:0, lastApproach:0});
+    const dist = Math.abs(now - item.value);
+    if(dist > 10) st.armed = true;
+    if(dist > approachDist + 5) st.approachArmed = true;
+    const crossed = lastPrice !== null &&
+      ((lastPrice < item.value && now >= item.value) ||
+       (lastPrice > item.value && now <= item.value));
+    const touching = dist <= 2 || crossed;
+    if(touching && st.armed && Date.now() - st.last > 10 * 60 * 1000){
+      st.armed = false; st.approachArmed = false; st.last = Date.now();
+      const card = $("level-" + item.key);
+      if(card){ card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+      const conf = item.confluence >= 2 ? " com confluência" : "";
+      if(voiceTouchOn) speak(def.phrase + conf);
+      $("touchLog").textContent =
+        `Último toque: ${item.name}${conf} (preço estimado ${Math.round(now)}, nível ${fmt(item.value,1)}). Aguarde o gatilho no Profit Pro.`;
+    } else if(!touching && dist <= approachDist && st.approachArmed &&
+              Date.now() - st.lastApproach > 15 * 60 * 1000){
+      st.approachArmed = false; st.lastApproach = Date.now();
+      if(voiceTouchOn)
+        speak(`Aproximando do ${item.name.toLowerCase()}, faltam ${Math.round(dist)} pontos`);
+    }
+  });
 }
 
 let configDirty = false;
@@ -687,6 +822,10 @@ function renderConfig(config){
   $("cfgAlertNews").checked = !!config.alertNews;
   $("cfgAlertPreOpen").checked = !!config.alertPreOpen;
   $("cfgApproachDistance").value = config.approachDistance ?? 5;
+  $("cfgVtcStress").value = config.vtcStress ?? 10;
+  $("cfgVtcDeltaBaixa").value = ((config.vtcDeltaBaixa ?? 0.0045) * 100).toFixed(2);
+  $("cfgVtcDeltaAlta").value = ((config.vtcDeltaAlta ?? 0.005) * 100).toFixed(2);
+  $("cfgVtcFrp0").value = config.vtcFrp0Manual ?? "";
   configDirty = false;
 }
 
@@ -731,6 +870,10 @@ $("cfgSave").onclick = async () => {
     alertNews: $("cfgAlertNews").checked,
     alertPreOpen: $("cfgAlertPreOpen").checked,
     approachDistance: Number($("cfgApproachDistance").value) || 5,
+    vtcStress: Number($("cfgVtcStress").value) || 10,
+    vtcDeltaBaixa: (Number($("cfgVtcDeltaBaixa").value) || 0.45) / 100,
+    vtcDeltaAlta: (Number($("cfgVtcDeltaAlta").value) || 0.50) / 100,
+    vtcFrp0Manual: $("cfgVtcFrp0").value === "" ? null : Number($("cfgVtcFrp0").value),
   };
   const r = await fetch("/api/config", {
     method:"POST",

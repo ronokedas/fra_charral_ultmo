@@ -590,7 +590,16 @@ def coletar_base(dia_operacao):
     if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
         checks.append(f"Spot × PTAX: {abs(spot - ptax)} pts (PTAX é média até ~13h)")
 
+    mesa = fetch_mesa_futuro() or {}
+    extremos = None
+    if mesa.get("maximo") and mesa.get("minimo"):
+        extremos = {
+            "maximaAnterior": mesa["maximo"],
+            "minimaAnterior": mesa["minimo"],
+            "referencia": dia_referencia.strftime("%d/%m/%Y"),
+        }
     return {
+        "extremos": extremos,
         "operacao": dia_operacao.isoformat(),
         "referencia": dia_referencia.isoformat(),
         "coletadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
@@ -669,6 +678,7 @@ def montar_params(store):
             {"key": "DiasDI", "value": values.get("DiasDI"),
              "unit": "pregões", "source": "calendário B3"},
         ],
+        "extremos": base.get("extremos"),
         "sources": base.get("sources") or {},
         "checks": base.get("checks") or [],
     }
@@ -710,6 +720,20 @@ def atualizar_params_agendados():
                 "value": valor,
                 "source": fonte,
             }
+            changed = True
+
+    base_atual = store.get("base") or {}
+    if not base_atual.get("extremos") and (
+        alvo > agora.date() or agora.time() < dtime(9, 0)
+    ):
+        mesa = fetch_mesa_futuro() or {}
+        if mesa.get("maximo") and mesa.get("minimo"):
+            base_atual["extremos"] = {
+                "maximaAnterior": mesa["maximo"],
+                "minimaAnterior": mesa["minimo"],
+                "referencia": ultimo_dia_util(alvo).strftime("%d/%m/%Y"),
+            }
+            store["base"] = base_atual
             changed = True
 
     dxy = store.get("dxy") or {}
@@ -828,6 +852,8 @@ def fetch_mesa_futuro():
             "simbolo": mn.get("simbolo"),
             "preco": round(float(mn["preco"]) * 1000) if mn.get("preco") else None,
             "ultimoNegocioEm": venc.get("ultimo_negocio_em"),
+            "minimo": round(float(venc["minimo"]) * 1000, 1) if venc.get("minimo") else None,
+            "maximo": round(float(venc["maximo"]) * 1000, 1) if venc.get("maximo") else None,
             "consultadoEm": mn.get("consultado_em"),
             "atraso": "B3 público · 15 min de atraso",
         }
@@ -865,13 +891,183 @@ def price_loop():
                     "mesa": mesa,
                     "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
                 }
-            evaluate_level_alerts(estimado, levels, bias_now)
+            extremos = compute_extremos(params)
+            vtc = update_vtc(estimado)
+            items = all_levels(levels, extremos, vtc)
+            with LOCK:
+                STATE["extremos"] = extremos
+                STATE["vtc"] = vtc
+                STATE["levelsAll"] = items
+            evaluate_level_alerts(estimado, levels, bias_now, items)
             update_touch_outcomes(estimado)
             maybe_preopen(params, levels, bias_now, agenda_now)
         except Exception as e:
             print(f"[price] {e}", flush=True)
         time.sleep(15)
 
+
+
+
+# ============================================================
+# EXTREMOS (dia anterior) + VTC (pós-PTAX) + CONFLUÊNCIA DE NÍVEIS
+# ============================================================
+VTC_FILE = DATA_DIR / "vtc.json"
+EXTREMO_DEFS = [
+    ("ext1Sup", "Extremo 1 superior", -7.0, "max"),
+    ("ext1Inf", "Extremo 1 inferior", 7.0, "min"),
+    ("ext2Sup", "Extremo 2 superior", 11.0, "max"),
+    ("ext2Inf", "Extremo 2 inferior", -11.0, "min"),
+    ("ext3Sup", "Extremo 3 superior", 14.5, "max"),
+    ("ext3Inf", "Extremo 3 inferior", -14.5, "min"),
+]
+VTC_DEFS = [
+    ("vtcResBaixa", "VTC resistência baixa"),
+    ("vtcResAlta", "VTC resistência alta"),
+    ("vtcSupBaixa", "VTC suporte baixa"),
+    ("vtcSupAlta", "VTC suporte alta"),
+]
+CONFLUENCE_RANGE = 7.0
+
+
+def compute_extremos(params):
+    raw = (params or {}).get("extremos") or {}
+    maxima = raw.get("maximaAnterior")
+    minima = raw.get("minimaAnterior")
+    if not maxima or not minima:
+        return None
+    levels = {}
+    for key, _name, offset, base in EXTREMO_DEFS:
+        levels[key] = round((maxima if base == "max" else minima) + offset, 1)
+    return {
+        "maximaAnterior": maxima,
+        "minimaAnterior": minima,
+        "referencia": raw.get("referencia"),
+        "levels": levels,
+    }
+
+
+def fetch_ptax_abertura(dia):
+    """Primeiro boletim PTAX do dia (abertura, ~10h) via BCB Olinda."""
+    try:
+        url = (
+            "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+            "CotacaoMoedaDia(moeda=@moeda,dataCotacao=@dataCotacao)"
+            f"?@moeda='USD'&@dataCotacao='{dia.strftime('%m-%d-%Y')}'&$format=json"
+        )
+        r = requests.get(url, timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        boletins = r.json().get("value") or []
+        for boletim in boletins:
+            if boletim.get("tipoBoletim") == "Abertura":
+                return {
+                    "ptax": round(float(boletim["cotacaoVenda"]) * 1000, 1),
+                    "hora": boletim.get("dataHoraCotacao"),
+                }
+    except Exception as e:
+        print(f"[ptax-abertura] {e}", flush=True)
+    return None
+
+
+def compute_vtc_levels(ptax, frp0, config):
+    stress = float(config.get("vtcStress") or 10)
+    delta_baixa = float(config.get("vtcDeltaBaixa") or 0.0045)
+    delta_alta = float(config.get("vtcDeltaAlta") or 0.005)
+    base = ptax + frp0
+    base_stress = base + stress
+    return {
+        "base": round(base, 1),
+        "levels": {
+            "vtcResBaixa": round(base * (1 + delta_baixa), 1),
+            "vtcResAlta": round(base_stress * (1 + delta_alta), 1),
+            "vtcSupBaixa": round(base * (1 - delta_baixa), 1),
+            "vtcSupAlta": round(base_stress * (1 - delta_alta), 1),
+        },
+    }
+
+
+def update_vtc(price_estimated):
+    """Fecha o VTC do dia a partir das 10:15 BRT e congela.
+
+    PTAX oficial do BCB; FRP0 manual (config) ou estimado como
+    preço WDO estimado − PTAX na foto das 10:15.
+    """
+    now = datetime.now(BRT)
+    today = now.date()
+    store = {}
+    try:
+        store = json.loads(VTC_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        store = {}
+    if store.get("date") == today.isoformat() and store.get("levels"):
+        config = load_config()
+        manual = config.get("vtcFrp0Manual")
+        if manual not in (None, "") and store.get("frp0Fonte") != "manual":
+            frp0 = float(manual)
+            computed = compute_vtc_levels(store["ptax"], frp0, config)
+            store.update({
+                "frp0": round(frp0, 1), "frp0Fonte": "manual",
+                "base": computed["base"], "levels": computed["levels"],
+            })
+            VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
+        return {**store, "status": "fechado"}
+    if not dia_util_b3(today):
+        return {"status": "sem-pregao"}
+    if now.time() < dtime(10, 15):
+        return {"status": "aguardando", "fechaEm": "10:15 BRT"}
+    ptax_info = fetch_ptax_abertura(today)
+    if not ptax_info:
+        return {"status": "aguardando-ptax"}
+    config = load_config()
+    manual = config.get("vtcFrp0Manual")
+    if manual not in (None, ""):
+        frp0, fonte = float(manual), "manual"
+    elif price_estimated:
+        frp0, fonte = price_estimated - ptax_info["ptax"], "estimado"
+    else:
+        return {"status": "aguardando-preco", "ptax": ptax_info["ptax"]}
+    computed = compute_vtc_levels(ptax_info["ptax"], frp0, config)
+    store = {
+        "date": today.isoformat(),
+        "ptax": ptax_info["ptax"],
+        "ptaxHora": ptax_info["hora"],
+        "frp0": round(frp0, 1),
+        "frp0Fonte": fonte,
+        "base": computed["base"],
+        "levels": computed["levels"],
+        "fechadoEm": now.strftime("%H:%M BRT"),
+    }
+    try:
+        VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
+    except Exception as e:
+        print(f"[vtc] {e}", flush=True)
+    return {**store, "status": "fechado"}
+
+
+def all_levels(paridade, extremos, vtc):
+    """Lista única de níveis com grupo, para confluência e alertas."""
+    items = []
+    if paridade:
+        for key, name in LEVEL_NAMES.items():
+            if paridade.get(key) is not None:
+                items.append({"key": key, "name": name, "group": "paridade",
+                              "value": paridade[key]})
+    if extremos:
+        for key, name, _off, _base in EXTREMO_DEFS:
+            items.append({"key": key, "name": name, "group": "extremos",
+                          "value": extremos["levels"][key]})
+    if vtc and vtc.get("levels"):
+        for key, name in VTC_DEFS:
+            items.append({"key": key, "name": name, "group": "vtc",
+                          "value": vtc["levels"][key]})
+    for item in items:
+        groups = {
+            other["group"] for other in items
+            if other["key"] != item["key"]
+            and abs(other["value"] - item["value"]) <= CONFLUENCE_RANGE
+        }
+        item["confluenceGroups"] = sorted(groups - {item["group"]})
+        item["confluence"] = len(groups | {item["group"]})
+    return items
 
 
 # ============================================================
@@ -891,12 +1087,21 @@ DEFAULT_CONFIG = {
     "alertNews": True,
     "alertPreOpen": True,
     "approachDistance": 5,
+    "vtcStress": 10,
+    "vtcDeltaBaixa": 0.0045,
+    "vtcDeltaAlta": 0.005,
+    "vtcFrp0Manual": None,
 }
 LEVEL_NAMES = {
     "maxima": "Máxima (MaxDol)",
     "abertura": "Abertura (AberturaDol)",
     "precoJusto": "Preço Justo",
     "minima": "Mínima (MinDol)",
+    "ext1Sup": "Extremo 1 superior", "ext1Inf": "Extremo 1 inferior",
+    "ext2Sup": "Extremo 2 superior", "ext2Inf": "Extremo 2 inferior",
+    "ext3Sup": "Extremo 3 superior", "ext3Inf": "Extremo 3 inferior",
+    "vtcResBaixa": "VTC resistência baixa", "vtcResAlta": "VTC resistência alta",
+    "vtcSupBaixa": "VTC suporte baixa", "vtcSupAlta": "VTC suporte alta",
 }
 
 
@@ -1088,18 +1293,30 @@ def context_verdict(level, bias):
 _SERVER_TOUCH = {}
 
 
-def evaluate_level_alerts(price, levels, bias):
+def evaluate_level_alerts(price, levels, bias, items=None):
     """Toque/aproximação no servidor: WhatsApp + registro, mesmo com
     o navegador fechado. A voz continua no navegador."""
     if not price or not levels:
         return
     config = load_config()
     approach = max(1, int(config.get("approachDistance") or 5))
+    touch_messages = []
     now = time.time()
-    for key, name in LEVEL_NAMES.items():
-        value = levels.get(key)
+    if items is None:
+        items = [
+            {"key": k, "name": n, "group": "paridade",
+             "value": levels.get(k), "confluence": 1, "confluenceGroups": []}
+            for k, n in LEVEL_NAMES.items() if levels.get(k) is not None
+        ]
+    for item in items:
+        key, name, value = item["key"], item["name"], item["value"]
         if value is None:
             continue
+        # Política anti-ruído: paridade e extremos sempre alertam;
+        # VTC só com confluência de outro grupo a até 7 pontos.
+        alert_ok = item["group"] in ("paridade", "extremos") or (
+            item["group"] == "vtc" and item.get("confluence", 1) >= 2
+        )
         st = _SERVER_TOUCH.setdefault(
             key, {"armed": True, "approachArmed": True, "last": 0,
                   "lastPrice": None, "initialized": False}
@@ -1123,25 +1340,25 @@ def evaluate_level_alerts(price, levels, bias):
         )
         touching = dist <= 2 or crossed
         verdict = context_verdict(key, bias)
+        if item.get("confluence", 1) >= 2:
+            verdict += (
+                f" · CONFLUÊNCIA com {', '.join(item['confluenceGroups'])}"
+            )
         bias_txt = (
             f"Viés {(bias or {}).get('label', '—')} "
             f"({(bias or {}).get('score', 0):+d})"
         )
         prov = " (nível provisório)" if levels.get("provisorio") else ""
-        if touching and st["armed"] and now - st["last"] > 600:
+        if touching and alert_ok and st["armed"] and now - st["last"] > 600:
             st["armed"] = False
             st["approachArmed"] = False
             st["last"] = now
             record_touch(key, value, price, bias, levels.get("provisorio"))
-            send_whatsapp(
-                f"🔔 CHARRAL — Toque na {name}{prov}\n"
-                f"Nível {value:.1f} · preço estimado {price:.0f}\n"
-                f"{bias_txt} · {verdict}\n"
-                f"Só aviso de toque — aguarde o gatilho no Profit Pro.",
-                "touch",
+            touch_messages.append(
+                f"Toque na {name}{prov} — nível {value:.1f} · {verdict}"
             )
         elif (
-            not touching and dist <= approach and st["approachArmed"]
+            alert_ok and not touching and dist <= approach and st["approachArmed"]
             and now - st["last"] > 900
         ):
             st["approachArmed"] = False
@@ -1152,6 +1369,13 @@ def evaluate_level_alerts(price, levels, bias):
                 "approach",
             )
         st["lastPrice"] = price
+    if touch_messages:
+        send_whatsapp(
+            "🔔 CHARRAL — " + "\n".join(touch_messages) + "\n"
+            f"Preço estimado {price:.0f} · {bias_txt}\n"
+            "Só aviso de toque — aguarde o gatilho no Profit Pro.",
+            "touch",
+        )
 
 
 def maybe_news_alert(agenda):
@@ -1368,6 +1592,9 @@ STATE = {
     "levels": None,
     "price": None,
     "preOpen": None,
+    "extremos": None,
+    "vtc": None,
+    "levelsAll": [],
     "whatsappLast": None,
     "updatedAt": None,
     "quotesError": None,
@@ -1580,6 +1807,21 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 except Exception:
                     pass
+            for key in ("vtcStress", "vtcDeltaBaixa", "vtcDeltaAlta"):
+                if key in payload:
+                    try:
+                        config[key] = float(payload[key])
+                    except Exception:
+                        pass
+            if "vtcFrp0Manual" in payload:
+                raw = payload.get("vtcFrp0Manual")
+                if raw in (None, ""):
+                    config["vtcFrp0Manual"] = None
+                else:
+                    try:
+                        config["vtcFrp0Manual"] = float(raw)
+                    except Exception:
+                        pass
             save_config(config)
             self._json({"ok": True, "config": config})
         elif self.path == "/api/config/test-whatsapp":
