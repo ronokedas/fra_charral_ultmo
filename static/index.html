@@ -331,7 +331,6 @@
       <div class="params" id="paramsGrid"></div>
       <div class="checks">
         <span id="paramsChecks"></span>
-        <button class="copy-all" id="copyAll">Copiar bloco completo</button>
       </div>
     </section>
 
@@ -516,12 +515,6 @@ $("bcbBtn").onclick = async () => {
   await fetch("/api/bcb-flag",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({active})});
   load();
-};
-$("copyAll").onclick = e => {
-  if(!paramsData) return;
-  const lines = paramsData.items.map(i =>
-    `${i.key}: ${(i.value === null || (i.key==="DXY0855" && !paramsData.dxyFinal)) ? "????" : String(i.value).replace(".",",")}`);
-  copyText(lines.join("\n"), e.target);
 };
 
 function renderBias(b, agenda){
