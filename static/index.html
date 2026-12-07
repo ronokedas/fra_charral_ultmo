@@ -383,9 +383,13 @@
       <div class="section-head">
         <div>
           <div class="section-title">GRÁFICO WDO ESTIMADO AO VIVO</div>
-          <p class="sub" style="margin:4px 0 0">Spot ao vivo + basis, atualizado a cada minuto, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência.</p>
+          <p class="sub" style="margin:4px 0 0">Velas do preço estimado (spot ao vivo + basis), atualizadas a cada 15 segundos, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência.</p>
         </div>
         <div style="display:flex;gap:8px">
+          <button class="btn candle-tf" data-tf="1">1m</button>
+          <button class="btn candle-tf" data-tf="5">5m</button>
+          <button class="btn candle-tf" data-tf="15">15m</button>
+          <span style="width:10px"></span>
           <button class="btn chart-window" data-window="60">1h</button>
           <button class="btn chart-window" data-window="180">3h</button>
           <button class="btn chart-window" data-window="0">Pregão</button>
@@ -1131,6 +1135,14 @@ function buzz(){
 
 
 let chartWindow = Number(localStorage.getItem("charralChartWindow") || 180);
+let candleTf = Number(localStorage.getItem("charralCandleTf") || 5);
+document.querySelectorAll(".candle-tf").forEach(btn => {
+  btn.onclick = () => {
+    candleTf = Number(btn.dataset.tf);
+    localStorage.setItem("charralCandleTf", candleTf);
+    if(lastState) drawPriceChart(lastState);
+  };
+});
 document.querySelectorAll(".chart-window").forEach(btn => {
   btn.onclick = () => {
     chartWindow = Number(btn.dataset.window);
@@ -1150,6 +1162,12 @@ const LEVEL_COLORS = {
 function drawPriceChart(s){
   const canvas = $("priceCanvas");
   if(!canvas) return;
+  document.querySelectorAll(".candle-tf").forEach(btn => {
+    btn.style.borderColor =
+      Number(btn.dataset.tf) === candleTf ? "var(--gold)" : "";
+    btn.style.color =
+      Number(btn.dataset.tf) === candleTf ? "var(--gold2)" : "";
+  });
   document.querySelectorAll(".chart-window").forEach(btn => {
     btn.style.borderColor =
       Number(btn.dataset.window) === chartWindow ? "var(--gold)" : "";
@@ -1226,18 +1244,38 @@ function drawPriceChart(s){
       right + 14, ly);
   });
 
-  // linha do preço
-  const up = prices[prices.length-1] >= prices[0];
-  ctx.strokeStyle = up ? "#4ade80" : "#f87171";
-  ctx.lineWidth = 4; ctx.beginPath();
-  points.forEach((p, i) => {
-    if(i === 0) ctx.moveTo(x(i), y(p.price));
-    else ctx.lineTo(x(i), y(p.price));
+  // velas OHLC agregadas dos pontos de preço
+  const bucketSec = candleTf * 60;
+  const candles = [];
+  points.forEach(p => {
+    const bucket = Math.floor(p.epoch / bucketSec) * bucketSec;
+    const lastC = candles[candles.length - 1];
+    if(!lastC || lastC.bucket !== bucket){
+      candles.push({bucket, time:p.time, open:p.price, high:p.price,
+                    low:p.price, close:p.price});
+    } else {
+      lastC.high = Math.max(lastC.high, p.price);
+      lastC.low = Math.min(lastC.low, p.price);
+      lastC.close = p.price;
+    }
   });
-  ctx.stroke();
+  const slot = (right - left) / Math.max(candles.length, 1);
+  const bodyW = Math.max(3, Math.min(26, slot * 0.62));
+  candles.forEach((c, i) => {
+    const cx = left + slot * (i + 0.5);
+    const upC = c.close >= c.open;
+    const color = upC ? "#22c55e" : "#ef4444";
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, y(c.high)); ctx.lineTo(cx, y(c.low)); ctx.stroke();
+    const yOpen = y(c.open), yClose = y(c.close);
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - bodyW/2, Math.min(yOpen, yClose), bodyW,
+                 Math.max(3, Math.abs(yClose - yOpen)));
+  });
+  const up = prices[prices.length-1] >= prices[0];
   const last = points[points.length-1];
   ctx.fillStyle = "#fff";
-  ctx.beginPath(); ctx.arc(x(points.length-1), y(last.price), 8, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(left + slot * (candles.length - 0.5), y(last.price), 7, 0, 7); ctx.fill();
   ctx.fillStyle = up ? "#4ade80" : "#f87171";
   ctx.font = "bold 30px system-ui";
   ctx.fillText(fmt(last.price,0), right - 96, Math.max(34, y(last.price) - 18));

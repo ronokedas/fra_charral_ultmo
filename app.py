@@ -919,7 +919,7 @@ _LAST_PRICE_LOG = [0.0]
 
 
 def log_price(price):
-    if not price or time.time() - _LAST_PRICE_LOG[0] < 55:
+    if not price or time.time() - _LAST_PRICE_LOG[0] < 14:
         return
     _LAST_PRICE_LOG[0] = time.time()
     try:
@@ -981,7 +981,7 @@ def price_history():
             "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
         )
         rows = conn.execute(
-            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 1500"
+            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 6000"
         ).fetchall()
         conn.close()
         today = datetime.now(BRT).date()
