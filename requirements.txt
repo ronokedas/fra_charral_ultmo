@@ -1,0 +1,4 @@
+requests>=2.32
+yfinance>=0.2.50
+holidays>=0.50
+python-dateutil>=2.9

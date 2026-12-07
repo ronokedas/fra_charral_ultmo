@@ -1,0 +1,23 @@
+services:
+  sischarral:
+    build: .
+    container_name: sischarral-app
+    restart: unless-stopped
+    # bridge padrão: não cria rede nova (pools de endereço do Docker cheios no PC;
+    # no VPS o compose de produção usa rede dedicada atrás do Caddy)
+    network_mode: bridge
+    environment:
+      TZ: America/Sao_Paulo
+      DATA_DIR: /data
+      PORT: "8000"
+      WHATSAPP_API_URL: ${WHATSAPP_API_URL:-}
+      WHATSAPP_DESTINATION: ${WHATSAPP_DESTINATION:-}
+      CHARRAL_USER: ${CHARRAL_USER:-charral}
+      CHARRAL_PASSWORD: ${CHARRAL_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8091:8000"
+    volumes:
+      - sischarral-data:/data
+
+volumes:
+  sischarral-data:

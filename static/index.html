@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHARRAL — Central de Operações</title>
+<style>
+  :root{
+    --bg:#050b14; --panel:#0a1420; --panel2:#0d1a2a; --border:#1b2c42;
+    --gold:#f5b921; --gold2:#ffcf4d; --text:#f2f6fb; --muted:#93a7bd;
+    --green:#22c55e; --green-bg:#06351c; --red:#ef4444; --red-bg:#3d0d12;
+    --amber:#f59e0b; --amber-bg:#3a2a05;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
+  .layout{display:flex;min-height:100vh}
+  aside{width:210px;flex:0 0 210px;border-right:1px solid var(--border);
+    padding:18px 14px;background:#04090f}
+  .logo{font-size:26px;font-weight:800;letter-spacing:.5px}
+  a.logo{display:block;color:inherit;text-decoration:none;cursor:pointer}
+  a.logo:hover{opacity:.85}
+  .logo span{color:var(--gold)}
+  .logo small{display:block;font-size:10px;letter-spacing:2.5px;color:var(--muted);font-weight:600}
+  nav{margin-top:34px}
+  nav .cap{font-size:10px;letter-spacing:2px;color:var(--muted);margin:0 8px 10px}
+  nav a{display:block;padding:11px 12px;border-radius:8px;color:var(--text);
+    text-decoration:none;margin-bottom:4px;font-weight:600}
+  nav a.active{background:linear-gradient(90deg,#3a2c05,#1c1605);color:var(--gold2);
+    border-left:3px solid var(--gold)}
+  main{flex:1;padding:18px 26px 30px;min-width:0}
+  .topbar{display:flex;justify-content:flex-end;gap:10px;align-items:center;flex-wrap:wrap}
+  .pill{border:1px solid var(--border);background:var(--panel);border-radius:9px;
+    padding:8px 14px;font-size:13px;font-weight:700}
+  .pill .dot{display:inline-block;width:9px;height:9px;border-radius:50%;
+    background:var(--green);margin-right:7px}
+  .pill.amber{color:var(--gold2);border-color:#5a4308;background:var(--amber-bg)}
+  .pill.red{color:#fca5a5;border-color:#7f1d1d;background:var(--red-bg)}
+  button{cursor:pointer}
+  .btn{background:var(--panel);color:var(--text);border:1px solid var(--border);
+    border-radius:9px;padding:8px 16px;font-weight:700}
+  .btn:hover{border-color:var(--gold)}
+  h1{font-size:38px;margin:4px 0 2px}
+  .kicker{color:var(--gold);font-weight:800;letter-spacing:1.5px;font-size:13px}
+  .sub{color:var(--muted);margin:0 0 16px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;
+    padding:18px 20px;margin-bottom:16px}
+  /* card de viés */
+  #biasCard{border-width:2px}
+  #biasCard.pos{background:linear-gradient(120deg,#06351c,#071a10);border-color:var(--green)}
+  #biasCard.neg{background:linear-gradient(120deg,#2a0d10,#140a10);border-color:var(--red)}
+  #biasCard.neu{background:linear-gradient(120deg,#2a2105,#141005);border-color:var(--amber)}
+  .bias-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+  .bias-label{font-size:44px;font-weight:900;line-height:1.05}
+  .bias-score{font-size:44px;font-weight:900}
+  .bias-meta{color:var(--muted);font-size:14px;margin-top:6px}
+  .bar{position:relative;height:14px;border-radius:8px;margin:18px 0 6px;
+    background:linear-gradient(90deg,var(--red),#334155 50%,var(--green))}
+  .marker{position:absolute;top:-5px;width:4px;height:24px;background:#fff;
+    border-radius:2px;transform:translateX(-50%);box-shadow:0 0 8px #000}
+  .bar-labels{display:flex;justify-content:space-between;font-size:12px;font-weight:800}
+  .reasons{display:flex;gap:40px;flex-wrap:wrap;margin-top:12px;font-size:15px}
+  .reasons b{display:block;margin-bottom:4px}
+  .risk{color:var(--muted);font-size:12.5px;margin-top:14px}
+  /* parâmetros */
+  .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  .section-title{font-size:20px;font-weight:900;letter-spacing:.4px}
+  .section-title::before{content:"";display:inline-block;width:4px;height:20px;
+    background:var(--gold);margin-right:10px;vertical-align:-3px;border-radius:2px}
+  .params{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-top:14px}
+  .param{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .param .name{color:var(--muted);font-weight:700}
+  .param .value{font-size:42px;font-weight:900;margin:10px 0 2px}
+  .param .src{color:var(--muted);font-size:13px;margin-bottom:14px}
+  .badge{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;
+    padding:3px 8px;background:var(--green-bg);color:#4ade80;margin-left:8px;vertical-align:middle}
+  .badge.proxy{background:var(--amber-bg);color:var(--gold2)}
+  .copy{width:100%;background:transparent;border:1px solid #6b520d;color:var(--gold2);
+    border-radius:8px;padding:10px;font-weight:800}
+  .copy:hover{background:#241b04}
+  .checks{display:flex;gap:28px;flex-wrap:wrap;align-items:center;margin-top:14px;color:#c7d5e4}
+  .copy-all{background:var(--gold);color:#171106;border:none;border-radius:9px;
+    padding:13px 22px;font-weight:900;margin-left:auto}
+  /* confluências */
+  .groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
+  .group{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+  .group h3{margin:0 0 10px;font-size:16px}
+  .group h3 .gscore{float:right;color:var(--muted);font-size:13px}
+  .bias-tag{font-size:10.5px;font-weight:900;letter-spacing:.6px;border-radius:6px;
+    padding:3px 8px;margin-left:8px;vertical-align:2px;white-space:nowrap}
+  .bias-tag.alta{background:var(--green-bg);color:#4ade80}
+  .bias-tag.baixa{background:var(--red-bg);color:#fca5a5}
+  .bias-tag.neutro{background:var(--amber-bg);color:var(--gold2)}
+  .signal{display:flex;justify-content:space-between;align-items:center;gap:8px;
+    padding:7px 0;border-top:1px solid #14243a;font-size:14.5px}
+  .signal:first-of-type{border-top:none}
+  .signal .chg{font-weight:800;font-variant-numeric:tabular-nums}
+  .up{color:#4ade80}.down{color:#f87171}
+  .tag{font-size:11px;font-weight:800;border-radius:6px;padding:3px 8px;white-space:nowrap}
+  .tag.buy{background:var(--green-bg);color:#4ade80}
+  .tag.sell{background:var(--red-bg);color:#fca5a5}
+  .tag.flat{background:#1e293b;color:var(--muted)}
+  .stale{opacity:.45}
+  /* destaque Europa x USD/MXN */
+  .pair-card{border:2px solid var(--amber);border-radius:12px;padding:16px 18px;
+    margin-top:14px;background:linear-gradient(120deg,#2a2105,#141005)}
+  .pair-card.vendedora{border-color:var(--red);background:linear-gradient(120deg,#2a0d10,#140a10)}
+  .pair-card.compradora{border-color:var(--green);background:linear-gradient(120deg,#06351c,#071a10)}
+  .pair-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
+  .pair-label{font-size:27px;font-weight:900;line-height:1.1}
+  .pair-score{font-size:27px;font-weight:900}
+  .pair-values{display:flex;gap:36px;flex-wrap:wrap;margin-top:10px;font-size:16px}
+  .pair-values b{font-size:20px}
+  .pair-explain{color:#c7d5e4;margin-top:10px;font-size:14.5px}
+  /* agenda */
+  #agendaCard.amber{background:linear-gradient(120deg,#3a2a05,#171106);border-color:var(--amber)}
+  #agendaCard.red{background:linear-gradient(120deg,#3d0d12,#170a0c);border-color:var(--red)}
+  .agenda-big{font-size:24px;font-weight:900;margin:6px 0}
+  .event{display:flex;gap:14px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #14243a;font-size:14.5px}
+  .event .when{font-weight:800;color:var(--gold2);min-width:110px}
+  .event .stars{color:var(--gold)}
+  footer{color:var(--muted);font-size:12.5px;margin-top:8px}
+  /* níveis do indicador */
+  .levels{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
+  .level{background:var(--panel2);border:1px solid var(--border);border-radius:12px;
+    padding:16px;border-top:4px solid var(--muted)}
+  .level.maxima{border-top-color:#fb3c46}
+  .level.abertura{border-top-color:#38bdf8}
+  .level.precoJusto{border-top-color:#fbbf24}
+  .level.minima{border-top-color:#34d399}
+  .level .lname{color:var(--muted);font-weight:800;font-size:13px;letter-spacing:.5px}
+  .level .lvalue{font-size:40px;font-weight:900;margin:8px 0 2px}
+  .level .ldist{color:var(--muted);font-size:13.5px;margin-bottom:12px}
+  .level.flash{animation:flash 1s ease-in-out 3}
+  @keyframes flash{50%{background:#4a3503;border-color:var(--gold)}}
+  .bell{width:100%;background:transparent;border:1px solid var(--border);color:var(--muted);
+    border-radius:8px;padding:9px;font-weight:800}
+  .bell.on{border-color:#6b520d;color:var(--gold2)}
+  .price-now{font-size:30px;font-weight:900}
+  .ajuste-input{width:70px;background:var(--panel2);color:var(--text);
+    border:1px solid var(--border);border-radius:8px;padding:8px;font-weight:800}
+  @media(max-width:1100px){.levels{grid-template-columns:repeat(2,1fr)}}
+  .context{font-size:12.5px;font-weight:800;border-radius:6px;padding:4px 8px;
+    display:inline-block;margin-bottom:12px}
+  .context.favor{background:var(--green-bg);color:#4ade80}
+  .context.contra{background:var(--red-bg);color:#fca5a5}
+  .context.neutro{background:var(--amber-bg);color:var(--gold2)}
+  .config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:14px}
+  .config-box{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .config-box label{display:block;margin:10px 0;font-weight:600}
+  .config-input{width:100%;background:var(--panel);color:var(--text);
+    border:1px solid var(--border);border-radius:8px;padding:11px;margin-top:6px;font-size:15px}
+  .touch-row{display:flex;gap:14px;flex-wrap:wrap;padding:8px 0;
+    border-top:1px solid #14243a;font-size:14px}
+  #scoreCanvas{width:100%;height:180px;display:block;margin-top:10px}
+  pre.preopen{white-space:pre-wrap;font-family:inherit;font-size:15px;line-height:1.55;margin:10px 0}
+  @media(max-width:1100px){.params{grid-template-columns:repeat(2,1fr)}aside{display:none}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <a class="logo" href="/" title="Voltar para a página inicial"><span>▥</span> CHARRAL<small>CENTRAL DE OPERAÇÕES</small></a>
+    <nav>
+      <p class="cap">NAVEGAÇÃO PRINCIPAL</p>
+      <a class="active" href="/">Operação</a>
+      <a href="#agendaCard">Agenda</a>
+      <a href="#confluencias">Análise</a>
+      <a href="#parametros">Dados</a>
+      <a href="#configuracoes">Configurações</a>
+    </nav>
+  </aside>
+  <main>
+    <div class="topbar">
+      <span class="pill" id="clock">— BRT</span>
+      <span class="pill" id="connPill"><span class="dot"></span>DADOS CONECTADOS</span>
+      <span class="pill amber" id="nextEventPill" style="display:none"></span>
+      <button class="btn" id="soundBtn" title="Ativar som e notificação dos alertas">🔔 Alertas</button>
+      <button class="btn" id="bcbBtn" title="Suspender o viés se o BCB intervir">BCB atuou</button>
+    </div>
+
+    <p class="kicker" style="margin-top:14px">CENTRAL DE OPERAÇÕES WDO</p>
+    <h1>Visão operacional</h1>
+    <p class="sub">Confluências internacionais, parâmetros do indicador e agenda — numa página só, sem candles.</p>
+
+    <section class="card neu" id="biasCard">
+      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
+      <div class="bias-head">
+        <div>
+          <div class="bias-label" id="biasLabel">CARREGANDO…</div>
+          <div class="bias-meta" id="biasMeta">coletando cotações</div>
+        </div>
+        <div class="bias-score" id="biasScore">—</div>
+      </div>
+      <div class="bar"><div class="marker" id="biasMarker" style="left:50%"></div></div>
+      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
+      <div class="reasons">
+        <div><b id="favorTitle">A favor:</b><span id="favorList">—</span></div>
+        <div><b>Contra:</b><span id="againstList">—</span></div>
+      </div>
+      <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
+    </section>
+
+
+    <section class="card" id="preOpenCard" style="display:none;border-color:var(--gold)">
+      <div class="section-head">
+        <div class="section-title">RESUMO DE PRÉ-ABERTURA</div>
+        <button class="btn" id="speakPreOpen">🔊 Ouvir resumo</button>
+      </div>
+      <pre class="preopen" id="preOpenText"></pre>
+    </section>
+
+    <section class="card" id="parametros">
+      <div class="section-head">
+        <div>
+          <div class="section-title">PARÂMETROS DIÁRIOS DO INDICADOR</div>
+          <div class="sub" style="margin:4px 0 0">Valores fixos · base coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <span id="paramsDates" class="sub" style="margin:0"></span>
+          <span class="badge" id="paramsBadge">—</span>
+          <span class="pill" title="Sem atualização fora de hora">🔒 fixo · 20h / 08:55</span>
+        </div>
+      </div>
+      <div class="params" id="paramsGrid"></div>
+      <div class="checks">
+        <span id="paramsChecks"></span>
+        <button class="copy-all" id="copyAll">Copiar bloco completo</button>
+      </div>
+    </section>
+
+    <section class="card" id="niveis">
+      <div class="section-head">
+        <div>
+          <div class="section-title">NÍVEIS DO INDICADOR — CHARRAL FRAJOLA</div>
+          <div class="sub" style="margin:4px 0 0">Mesmas fórmulas do Profit Pro. O sistema só avisa o toque na linha — o gatilho de entrada é no Profit.</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <label style="color:var(--muted);font-weight:700">Ajuste F10
+            <input class="ajuste-input" id="ajusteF10" type="number" min="0" step="1" value="24">
+          </label>
+          <button class="btn" id="voiceTouchBtn">🔇 Voz de toque desligada</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:34px;flex-wrap:wrap;align-items:baseline;margin-top:12px">
+        <span>Preço estimado WDO <span class="price-now" id="priceNow">—</span></span>
+        <span class="sub" style="margin:0" id="priceDetail">coletando preço…</span>
+      </div>
+      <div class="levels" id="levelsGrid"></div>
+      <div class="risk" id="levelsNote"></div>
+      <div class="risk" id="touchLog"></div>
+      <div class="section-title" style="margin-top:20px;font-size:16px">REGISTRO DE TOQUES</div>
+      <p class="sub" style="margin:4px 0 0">Cada toque com viés do momento e o que o preço fez 5, 15 e 30 minutos depois — base para calibrar o sistema.</p>
+      <div id="touchesList"><div class="touch-row">Nenhum toque registrado ainda.</div></div>
+    </section>
+
+    <section class="card" id="confluencias">
+      <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
+      <p class="sub" style="margin:4px 0 0">Pressão sobre o dólar (WDO). Peso e contribuição de cada sinal no score.</p>
+      <div id="pairCard"></div>
+      <div class="groups" id="groupsGrid"></div>
+      <div class="section-title" style="margin-top:20px;font-size:16px">LINHA DO VIÉS NO PREGÃO</div>
+      <p class="sub" style="margin:4px 0 0">Score de −100 (vendido) a +100 (comprado) ao longo do dia.</p>
+      <canvas id="scoreCanvas" width="1200" height="360"></canvas>
+    </section>
+
+    <section class="card" id="agendaCard">
+      <div class="section-title">AGENDA — ALERTA 15 MINUTOS ANTES</div>
+      <div class="agenda-big" id="agendaBig">Carregando agenda…</div>
+      <div id="agendaList"></div>
+    </section>
+
+
+    <section class="card" id="configuracoes">
+      <div class="section-title">CONFIGURAÇÕES</div>
+      <p class="sub" style="margin:4px 0 0">Destino dos alertas e quais avisos o sistema envia. Vale para toque, aproximação, notícia 3 estrelas e pré-abertura, mesmo com o navegador fechado.</p>
+      <div class="config-grid">
+        <div class="config-box">
+          <b>WhatsApp dos alertas</b>
+          <label>Número (com DDI e DDD) ou ID do grupo
+            <input class="config-input" id="cfgDestination" type="text" autocomplete="off">
+          </label>
+          <label><input type="checkbox" id="cfgWhatsappEnabled"> Enviar alertas para o WhatsApp</label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
+            <button class="copy-all" id="cfgSave" style="margin:0">Salvar configurações</button>
+            <button class="btn" id="cfgTest">Enviar mensagem de teste</button>
+          </div>
+          <div class="risk" id="cfgStatus"></div>
+        </div>
+        <div class="config-box">
+          <b>Quais alertas enviar</b>
+          <label><input type="checkbox" id="cfgAlertTouch"> Toque em nível (máxima, mínima, preço justo)</label>
+          <label><input type="checkbox" id="cfgAlertApproach"> Aproximação de nível</label>
+          <label><input type="checkbox" id="cfgAlertNews"> Notícia 3 estrelas (15 e 5 min antes)</label>
+          <label><input type="checkbox" id="cfgAlertPreOpen"> Resumo de pré-abertura às 08:56</label>
+          <label>Distância do alerta de aproximação (pontos)
+            <input class="config-input" id="cfgApproachDistance" type="number" min="1" max="50" step="1">
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <footer id="footer">Charral · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema</footer>
+  </main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastAlertKey = null, soundOn = false, paramsData = null, lastState = null;
+let voiceTouchOn = localStorage.getItem("charralVoiceTouch") === "1";
+let levelAlerts = JSON.parse(localStorage.getItem("charralLevelAlerts") ||
+  '{"maxima":true,"minima":true,"precoJusto":true,"abertura":false}');
+let ajusteF10 = Number(localStorage.getItem("charralAjusteF10") || 24);
+let lastPrice = null;
+const touchState = {};
+
+function fmt(v, dec=2){
+  if(v === null || v === undefined) return "---";
+  return Number(v).toLocaleString("pt-BR",{minimumFractionDigits:dec,maximumFractionDigits:dec});
+}
+function copyText(text, btn){
+  navigator.clipboard.writeText(text).then(()=>{
+    const old = btn.textContent; btn.textContent = "✓ Copiado";
+    setTimeout(()=>btn.textContent = old, 1400);
+  });
+}
+function beep(){
+  if(!soundOn) return;
+  try{
+    const ctx = new (window.AudioContext||window.webkitAudioContext)();
+    [880,880,1174].forEach((f,i)=>{
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.value = 0.12;
+      o.start(ctx.currentTime + i*0.22); o.stop(ctx.currentTime + i*0.22 + 0.18);
+    });
+  }catch(e){}
+}
+$("soundBtn").onclick = async () => {
+  soundOn = !soundOn;
+  $("soundBtn").textContent = soundOn ? "🔔 Alertas ligados" : "🔔 Alertas";
+  if(soundOn && "Notification" in window) Notification.requestPermission();
+  if(soundOn) beep();
+};
+$("bcbBtn").onclick = async () => {
+  const active = $("bcbBtn").dataset.active !== "1";
+  await fetch("/api/bcb-flag",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({active})});
+  load();
+};
+$("copyAll").onclick = e => {
+  if(!paramsData) return;
+  const lines = paramsData.items.map(i =>
+    `${i.key}: ${(i.value === null || (i.key==="DXY0855" && !paramsData.dxyFinal)) ? "????" : String(i.value).replace(".",",")}`);
+  copyText(lines.join("\n"), e.target);
+};
+
+function renderBias(b, agenda){
+  const card = $("biasCard");
+  if(!b){ return; }
+  let label = b.label, cls = b.level > 0 ? "pos" : (b.level < 0 ? "neg" : "neu");
+  if(b.bcbFlag){ label = "VIÉS SUSPENSO — BCB ATUOU"; cls = "neu"; }
+  else if(agenda && agenda.alert && agenda.alert.level !== "ambar"){
+    label = "VIÉS SUSPENSO — NOTÍCIA"; cls = "neu";
+  }
+  card.className = "card " + cls;
+  $("biasLabel").textContent = label;
+  $("biasScore").textContent = (b.score > 0 ? "+" : "") + b.score + " / 100";
+  $("biasMarker").style.left = ((b.score + 100) / 2) + "%";
+  $("biasMeta").textContent =
+    `Concordância entre grupos: ${b.concordance}% · dados frescos: ${b.freshPct}% do peso` +
+    (agenda && agenda.ptaxCaution ? " · janela PTAX (cautela)" : "");
+  $("favorTitle").textContent = b.score >= 0 ? "A favor da compra:" : "A favor da venda:";
+  $("favorList").textContent = b.favor.length ? b.favor.join(" · ") : "—";
+  $("againstList").textContent = b.against.length ? b.against.join(" · ") : "—";
+
+  const pair = b.pairEuropeMxn;
+  if(pair){
+    const arrow = v => v > 0 ? "▲" : (v < 0 ? "▼" : "■");
+    const cls = v => v > 0 ? "up" : (v < 0 ? "down" : "");
+    $("pairCard").innerHTML = `
+    <div class="pair-card ${pair.state}">
+      <div class="kicker">DESTAQUE — EUROPA × USD/MXN</div>
+      <div class="pair-head">
+        <div class="pair-label">${pair.label}</div>
+        <div class="pair-score">${pair.score > 0 ? "+" : ""}${pair.score} / 100</div>
+      </div>
+      <div class="pair-values">
+        <span>Europa (Euro Stoxx + DAX) <b class="${cls(pair.europeChange)}">${arrow(pair.europeChange)} ${pair.europeChange > 0 ? "+" : ""}${fmt(pair.europeChange)}%</b></span>
+        <span>USD/MXN <b class="${cls(pair.mxnChange)}">${arrow(pair.mxnChange)} ${pair.mxnChange > 0 ? "+" : ""}${fmt(pair.mxnChange)}%</b></span>
+        ${pair.europeActive ? "" : `<span style="color:var(--muted)">Europa fechada — leitura do par encerrada por hoje</span>`}
+      </div>
+      <div class="pair-explain">${pair.explain}</div>
+    </div>`;
+  }
+
+  const groups = {};
+  b.signals.forEach(s => { (groups[s.group] = groups[s.group] || []).push(s); });
+  const gscore = {};
+  (b.groups||[]).forEach(g => gscore[g.name] = g.score);
+  $("groupsGrid").innerHTML = Object.entries(groups).map(([g, rows]) => {
+    const gs = gscore[g] ?? 0;
+    const biasTag = gs >= 15 ? `<span class="bias-tag alta">VIÉS DE ALTA</span>`
+      : gs <= -15 ? `<span class="bias-tag baixa">VIÉS DE BAIXA</span>`
+      : `<span class="bias-tag neutro">NEUTRO</span>`;
+    return `
+    <div class="group"><h3>${g}${biasTag}<span class="gscore">grupo ${gs > 0 ? "+" : ""}${gs}</span></h3>
+    ${rows.map(s => {
+      const chg = s.change === null ? "—" :
+        (s.kind === "bp" ? `${s.change > 0 ? "+" : ""}${fmt(s.change,0)} bp`
+                         : `${s.change > 0 ? "+" : ""}${fmt(s.change)}%`);
+      const clsChg = s.change > 0 ? "up" : (s.change < 0 ? "down" : "");
+      const tag = !s.active ? `<span class="tag flat">fora do horário</span>`
+        : s.contribution > 0.05 ? `<span class="tag buy">pressão de compra</span>`
+        : s.contribution < -0.05 ? `<span class="tag sell">pressão de venda</span>`
+        : `<span class="tag flat">neutro</span>`;
+      return `<div class="signal ${s.stale ? "stale" : ""}">
+        <span>${s.name} <small style="color:var(--muted)">peso ${s.weight}</small></span>
+        <span class="chg ${clsChg}">${chg}</span>${tag}</div>`;
+    }).join("")}</div>`;
+  }).join("");
+}
+
+function renderParams(p){
+  if(!p) return;
+  paramsData = p;
+  $("paramsDates").textContent = `Fechamento ${p.diaReferencia} → Operação ${p.diaOperacao}`;
+  const badge = $("paramsBadge");
+  badge.textContent = "BASE COLETADA " + p.atualizadoEm;
+  $("paramsGrid").innerHTML = p.items.map((i, idx) => `
+    <div class="param">
+      <div class="name">${idx+1} · ${i.key}${i.badge ? `<span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
+      <div class="value">${i.value === null ? "---" : (i.key==="DXY0855"||i.key==="TaxaDI" ? fmt(i.value,2) : String(Math.round(i.value)))}</div>
+      <div class="src">${i.unit} · ${i.source}${i.key==="DXY0855" && !p.dxyFinal ? `<br>de ${p.dxyAnteriorData || "—"} · atualiza em <b id="dxyCountdown">…</b>` : ""}</div>
+      <button class="copy" data-copy="${(i.value === null || (i.key==="DXY0855" && !p.dxyFinal)) ? "" : String(i.value).replace(".",",")}">Copiar</button>
+    </div>`).join("");
+  document.querySelectorAll("[data-copy]").forEach(btn =>
+    btn.onclick = () => copyText(btn.dataset.copy, btn));
+  $("paramsChecks").innerHTML = (p.checks||[]).map(c => "✓ " + c).join("&nbsp;&nbsp;&nbsp;");
+}
+
+function renderAgenda(a){
+  const card = $("agendaCard"), pill = $("nextEventPill");
+  if(!a){ return; }
+  card.className = "card" + (a.alert ? " " + (a.alert.level === "ambar" ? "amber" : "red") : "");
+  if(a.alert){
+    const ev = a.alert.event;
+    $("agendaBig").textContent =
+      `⚠ ${ev.title} (${ev.country}) — 3 estrelas — ${ev.minutesTo > 0 ? "em " + ev.minutesTo + " min" : "agora"} — ${a.alert.text}`;
+    const key = ev.title + ev.timeUtc + a.alert.level;
+    if(key !== lastAlertKey){
+      lastAlertKey = key; beep();
+      if(soundOn && "Notification" in window && Notification.permission === "granted")
+        new Notification("Charral — alerta de notícia", {body: $("agendaBig").textContent});
+    }
+  } else if(a.nextTierA){
+    const ev = a.nextTierA;
+    const h = Math.floor(ev.minutesTo/60), m = ev.minutesTo % 60;
+    $("agendaBig").textContent =
+      `Próximo evento 3 estrelas: ${ev.title} (${ev.country}) às ${ev.timeBrt} BRT — em ${h}h${String(m).padStart(2,"0")}min`;
+  } else {
+    $("agendaBig").textContent = a.verified
+      ? "Nenhum evento Tier A restante no calendário."
+      : "⚠ Agenda não verificada hoje — confira os eventos manualmente.";
+  }
+  if(a.nextTierA && a.nextTierA.minutesTo >= 0){
+    pill.style.display = "";
+    pill.className = "pill " + (a.nextTierA.minutesTo <= 15 ? "red" : "amber");
+    const mt = a.nextTierA.minutesTo;
+    const when = mt >= 1440 ? `${Math.floor(mt/1440)}d ${Math.floor(mt%1440/60)}h`
+      : mt >= 60 ? `${Math.floor(mt/60)}h${String(mt%60).padStart(2,"0")}min`
+      : `${mt} min`;
+    pill.textContent = `PRÓXIMO EVENTO 3 ESTRELAS EM ${when}`;
+  } else pill.style.display = "none";
+
+  $("agendaList").innerHTML = (a.events||[]).slice(0,8).map(ev => `
+    <div class="event">
+      <span class="when">${ev.timeBrt} BRT</span>
+      <span class="stars">${ev.tierA ? "★★★" : "★★"}</span>
+      <span><b>${ev.country}</b> ${ev.title}</span>
+      <span style="color:var(--muted)">forecast ${ev.forecast} · anterior ${ev.previous} · atual ${ev.actual}</span>
+    </div>`).join("") ||
+    `<div class="event">Sem eventos de alto impacto na janela.</div>`;
+}
+
+
+const LEVEL_DEFS = [
+  {key:"maxima", name:"MÁXIMA · MaxDol", phrase:"Toque na máxima"},
+  {key:"abertura", name:"ABERTURA · AberturaDol", phrase:"Toque na abertura"},
+  {key:"precoJusto", name:"PREÇO JUSTO · P/Justo-Dol", phrase:"Toque no preço justo"},
+  {key:"minima", name:"MÍNIMA · MinDol", phrase:"Toque na mínima"},
+];
+
+function adjustedLevels(levels){
+  if(!levels) return null;
+  const delta = ajusteF10 - (levels.ajusteF10 ?? 24);
+  return {
+    ...levels,
+    maxima: levels.maxima === null ? null : levels.maxima + delta,
+    minima: levels.minima === null ? null : levels.minima - delta,
+  };
+}
+
+function speak(text){
+  if(!("speechSynthesis" in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "pt-BR"; u.rate = 1.0;
+  const voice = speechSynthesis.getVoices().find(v => v.lang && v.lang.startsWith("pt"));
+  if(voice) u.voice = voice;
+  speechSynthesis.speak(u);
+}
+
+function updateVoiceBtn(){
+  $("voiceTouchBtn").textContent = voiceTouchOn
+    ? "🔊 Voz de toque ligada" : "🔇 Voz de toque desligada";
+}
+$("voiceTouchBtn").onclick = () => {
+  voiceTouchOn = !voiceTouchOn;
+  localStorage.setItem("charralVoiceTouch", voiceTouchOn ? "1" : "0");
+  updateVoiceBtn();
+  if(voiceTouchOn) speak("Alertas de toque ativados");
+};
+updateVoiceBtn();
+$("ajusteF10").value = ajusteF10;
+$("ajusteF10").onchange = e => {
+  ajusteF10 = Math.max(0, Number(e.target.value) || 0);
+  localStorage.setItem("charralAjusteF10", String(ajusteF10));
+  if(lastState) renderLevels(lastState.price, lastState.levels, lastState.bias);
+};
+
+function renderLevels(price, rawLevels, bias){
+  const levels = adjustedLevels(rawLevels);
+  const now = price && price.estimadoWdo;
+  $("priceNow").textContent = now ? Math.round(now) : "—";
+  if(price){
+    const mesa = price.mesa;
+    $("priceDetail").textContent =
+      `spot ${price.spot ?? "—"} + basis ${price.basis ?? "—"} pts · atualizado ${price.atualizadoEm}` +
+      (mesa && mesa.preco ? ` · ${mesa.simbolo} B3 ${mesa.preco} (${mesa.atraso})` : "");
+  }
+  if(!levels){
+    $("levelsGrid").innerHTML = "";
+    $("levelsNote").textContent = "Aguardando parâmetros para calcular os níveis.";
+    return;
+  }
+  $("levelsGrid").innerHTML = LEVEL_DEFS.map(def => {
+    const value = levels[def.key];
+    const dist = (now && value !== null) ? Math.round(now - value) : null;
+    const distText = value === null ? "aguardando DXY 08:55"
+      : dist === null ? "sem preço"
+      : dist === 0 ? "preço no nível"
+      : dist > 0 ? `${dist} pts acima do nível`
+      : `${Math.abs(dist)} pts abaixo do nível`;
+    const on = !!levelAlerts[def.key];
+    const bs = (bias && bias.score) || 0;
+    let ctx = ["neutro", "contexto neutro"];
+    if(def.key === "maxima" && bs <= -25) ctx = ["favor", "a favor da reversão"];
+    else if(def.key === "maxima" && bs >= 25) ctx = ["contra", "contra — cautela, rompimento"];
+    else if(def.key === "minima" && bs >= 25) ctx = ["favor", "a favor da reversão"];
+    else if(def.key === "minima" && bs <= -25) ctx = ["contra", "contra — cautela, rompimento"];
+    return `<div class="level ${def.key}" id="level-${def.key}">
+      <div class="lname">${def.name}</div>
+      <div class="lvalue">${value === null ? "---" : fmt(value,1)}</div>
+      <div class="ldist">${distText}</div>
+      <span class="context ${ctx[0]}">${ctx[1]}</span>
+      <button class="bell ${on ? "on" : ""}" data-level="${def.key}">
+        ${on ? "🔔 alerta de toque ligado" : "🔕 alerta de toque desligado"}</button>
+    </div>`;
+  }).join("");
+  document.querySelectorAll("[data-level]").forEach(btn => {
+    btn.onclick = () => {
+      const key = btn.dataset.level;
+      levelAlerts[key] = !levelAlerts[key];
+      localStorage.setItem("charralLevelAlerts", JSON.stringify(levelAlerts));
+      if(lastState) renderLevels(lastState.price, lastState.levels, lastState.bias);
+    };
+  });
+  $("levelsNote").textContent = levels.provisorio
+    ? "Níveis PROVISÓRIOS com o DXY do último pregão, como na planilha — máxima, abertura e mínima fecham às 08:55 BRT com o DXY0855 real. Preço estimado = spot ao vivo + basis (DOLAnterior − USDComercial); o Profit Pro é a referência oficial do toque."
+    : "Níveis fixos do pregão, mesmas fórmulas do indicador e da planilha. Preço estimado = spot ao vivo + basis (DOLAnterior − USDComercial); o Profit Pro é a referência oficial do toque.";
+}
+
+function checkTouch(price, rawLevels){
+  const levels = adjustedLevels(rawLevels);
+  const now = price && price.estimadoWdo;
+  if(!levels || !now) return;
+  LEVEL_DEFS.forEach(def => {
+    const value = levels[def.key];
+    if(value === null) return;
+    const st = touchState[def.key] || (touchState[def.key] = {armed:true, approachArmed:true, last:0, lastApproach:0});
+    const dist = Math.abs(now - value);
+    if(dist > 10) st.armed = true;
+    const approachDist = (lastState && lastState.config && lastState.config.approachDistance) || 5;
+    if(dist > approachDist + 5) st.approachArmed = true;
+    const crossed = lastPrice !== null &&
+      ((lastPrice < value && now >= value) || (lastPrice > value && now <= value));
+    const touching = dist <= 2 || crossed;
+    if(touching && st.armed && levelAlerts[def.key] &&
+       Date.now() - st.last > 5 * 60 * 1000){
+      st.armed = false;
+      st.last = Date.now();
+      const card = $("level-" + def.key);
+      if(card){ card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+      const time = new Date().toLocaleTimeString("pt-BR");
+      $("touchLog").textContent = `Último toque: ${def.phrase}${levels.provisorio ? " (nível provisório)" : ""} às ${time} (preço estimado ${Math.round(now)}, nível ${fmt(value,1)}). Aguarde o gatilho no Profit Pro.`;
+      st.approachArmed = false;
+      if(voiceTouchOn) speak(def.phrase);
+      if(soundOn && "Notification" in window && Notification.permission === "granted")
+        new Notification("Charral — toque em nível", {body: def.phrase});
+    }
+    if(!touching && dist <= approachDist && st.approachArmed &&
+       levelAlerts[def.key] && Date.now() - st.lastApproach > 15 * 60 * 1000){
+      st.approachArmed = false;
+      st.lastApproach = Date.now();
+      const names = {maxima:"máxima", minima:"mínima", precoJusto:"preço justo", abertura:"abertura"};
+      if(voiceTouchOn)
+        speak(`Aproximando da ${names[def.key]}, faltam ${Math.round(dist)} pontos`);
+    }
+  });
+  lastPrice = now;
+}
+
+async function load(){
+  try{
+    const r = await fetch("/api/state");
+    const s = await r.json();
+    $("clock").textContent = s.nowBrt;
+    $("connPill").innerHTML = s.quotesError
+      ? `<span class="dot" style="background:var(--amber)"></span>COLETA COM FALHA`
+      : `<span class="dot"></span>DADOS CONECTADOS`;
+    $("bcbBtn").dataset.active = s.bcbFlag && s.bcbFlag.active ? "1" : "0";
+    $("bcbBtn").textContent = s.bcbFlag && s.bcbFlag.active
+      ? `BCB atuou (${s.bcbFlag.since}) — retomar` : "BCB atuou";
+    renderBias(s.bias, s.agenda);
+    lastState = s;
+    renderParams(s.params);
+    renderLevels(s.price, s.levels, s.bias);
+    checkTouch(s.price, s.levels);
+    renderAgenda(s.agenda);
+    renderConfig(s.config, s.whatsappLast);
+    renderPreOpen(s.preOpen);
+    renderTouches(s.touches);
+    drawScoreLine(s.scoreHistory);
+    $("footer").textContent =
+      `Charral · atualizado ${s.updatedAt || "—"} · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema`;
+  }catch(e){
+    $("connPill").innerHTML = `<span class="dot" style="background:var(--red)"></span>SEM CONEXÃO COM O SERVIDOR`;
+  }
+}
+
+let configDirty = false;
+["cfgDestination","cfgWhatsappEnabled","cfgAlertTouch","cfgAlertApproach",
+ "cfgAlertNews","cfgAlertPreOpen","cfgApproachDistance"].forEach(id => {
+  document.addEventListener("input", e => {
+    if(e.target && e.target.id === id) configDirty = true;
+  });
+});
+
+function renderConfig(config, whatsappLast){
+  if(!config || configDirty) return;
+  $("cfgDestination").value = config.whatsappDestination || "";
+  $("cfgWhatsappEnabled").checked = !!config.whatsappEnabled;
+  $("cfgAlertTouch").checked = !!config.alertTouch;
+  $("cfgAlertApproach").checked = !!config.alertApproach;
+  $("cfgAlertNews").checked = !!config.alertNews;
+  $("cfgAlertPreOpen").checked = !!config.alertPreOpen;
+  $("cfgApproachDistance").value = config.approachDistance ?? 5;
+  if(whatsappLast)
+    $("cfgStatus").textContent =
+      `Último envio (${whatsappLast.kind}) ${whatsappLast.at}: ` +
+      (whatsappLast.ok ? "entregue" : "falhou — " + whatsappLast.detail);
+}
+
+$("cfgSave").onclick = async () => {
+  const payload = {
+    whatsappDestination: $("cfgDestination").value.trim(),
+    whatsappEnabled: $("cfgWhatsappEnabled").checked,
+    alertTouch: $("cfgAlertTouch").checked,
+    alertApproach: $("cfgAlertApproach").checked,
+    alertNews: $("cfgAlertNews").checked,
+    alertPreOpen: $("cfgAlertPreOpen").checked,
+    approachDistance: Number($("cfgApproachDistance").value) || 5,
+  };
+  const r = await fetch("/api/config", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(payload),
+  });
+  const j = await r.json();
+  $("cfgStatus").textContent = j.ok
+    ? "Configurações salvas. Os próximos alertas já usam o novo destino."
+    : "Não salvou: " + (j.error || r.status);
+  if(j.ok) configDirty = false;
+};
+
+$("cfgTest").onclick = async () => {
+  $("cfgStatus").textContent = "Enviando mensagem de teste…";
+  const r = await fetch("/api/config/test-whatsapp", {method:"POST"});
+  const j = await r.json();
+  $("cfgStatus").textContent = j.ok
+    ? "Mensagem de teste enviada — confere lá no WhatsApp."
+    : "Falhou o teste: " + (j.detail || r.status);
+};
+
+function renderPreOpen(preOpen){
+  if(!preOpen){ $("preOpenCard").style.display = "none"; return; }
+  $("preOpenCard").style.display = "";
+  $("preOpenText").textContent = preOpen.text;
+}
+$("speakPreOpen").onclick = () => {
+  if(lastState && lastState.preOpen) speak(lastState.preOpen.text);
+};
+
+function renderTouches(touches){
+  if(!touches || !touches.length){
+    $("touchesList").innerHTML =
+      `<div class="touch-row">Nenhum toque registrado ainda.</div>`;
+    return;
+  }
+  const out = v => v === null || v === undefined ? "…" :
+    `${v > 0 ? "+" : ""}${fmt(v,1)} pts`;
+  $("touchesList").innerHTML = touches.map(t => `
+    <div class="touch-row">
+      <span><b>${t.time}</b></span>
+      <span>${t.levelName}${t.provisional ? " (provisório)" : ""} em ${fmt(t.value,1)}</span>
+      <span>viés ${t.biasScore > 0 ? "+" : ""}${t.biasScore}</span>
+      <span style="color:var(--muted)">depois: 5min ${out(t.out5)} · 15min ${out(t.out15)} · 30min ${out(t.out30)}</span>
+    </div>`).join("");
+}
+
+function drawScoreLine(points){
+  const canvas = $("scoreCanvas");
+  if(!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const y = score => H/2 - (score / 100) * (H/2 - 24);
+  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
+  [100, 55, 25, 0, -25, -55, -100].forEach(v => {
+    ctx.beginPath(); ctx.moveTo(56, y(v)); ctx.lineTo(W - 16, y(v)); ctx.stroke();
+    ctx.fillStyle = "#93a7bd"; ctx.font = "22px system-ui";
+    ctx.fillText(String(v), 6, y(v) + 7);
+  });
+  if(!points || points.length < 2){
+    ctx.fillStyle = "#93a7bd"; ctx.font = "26px system-ui";
+    ctx.fillText("Coletando pontos do pregão…", 76, H/2);
+    return;
+  }
+  ctx.strokeStyle = "#f5b921"; ctx.lineWidth = 4; ctx.beginPath();
+  points.forEach((p, i) => {
+    const x = 56 + (i / (points.length - 1)) * (W - 72);
+    if(i === 0) ctx.moveTo(x, y(p.score)); else ctx.lineTo(x, y(p.score));
+  });
+  ctx.stroke();
+  const last = points[points.length - 1];
+  ctx.fillStyle = "#f2f6fb"; ctx.font = "bold 26px system-ui";
+  ctx.fillText(`${last.time} · ${last.score > 0 ? "+" : ""}${last.score}`,
+    W - 220, Math.max(30, y(last.score) - 14));
+}
+
+function tickDxyCountdown(){
+  const el = $("dxyCountdown");
+  if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
+  const target = new Date(paramsData.operacaoIso + "T08:55:00-03:00");
+  let diff = Math.max(0, Math.floor((target - Date.now()) / 1000));
+  const d = Math.floor(diff / 86400); diff %= 86400;
+  const h = Math.floor(diff / 3600); diff %= 3600;
+  const m = Math.floor(diff / 60); const s = diff % 60;
+  el.textContent = (d ? `${d}d ` : "") +
+    `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
+}
+setInterval(tickDxyCountdown, 1000);
+
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>

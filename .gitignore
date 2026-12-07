@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+data/
+*.db
+params_frozen.json
+config.json
+alert_sent.json
