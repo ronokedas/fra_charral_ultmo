@@ -1134,8 +1134,8 @@ function buzz(){
 }
 
 
-let chartWindow = Number(localStorage.getItem("charralChartWindow") || 180);
-let candleTf = Number(localStorage.getItem("charralCandleTf") || 5);
+let chartWindow = Number(localStorage.getItem("charralChartWindow") || 60);
+let candleTf = Number(localStorage.getItem("charralCandleTf") || 1);
 document.querySelectorAll(".candle-tf").forEach(btn => {
   btn.onclick = () => {
     candleTf = Number(btn.dataset.tf);
