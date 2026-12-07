@@ -1742,6 +1742,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
+        elif self.path in ("/manifest.json", "/icon.svg"):
+            name = self.path.lstrip("/")
+            file_path = STATIC_DIR / name
+            if file_path.exists():
+                body = file_path.read_bytes()
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type",
+                    "application/manifest+json" if name.endswith(".json")
+                    else "image/svg+xml",
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self._json({"error": "not found"}, 404)
         elif self.path == "/health":
             self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
         elif self.path == "/api/config":

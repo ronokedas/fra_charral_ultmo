@@ -2,8 +2,15 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050b14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>CHARRAL — Central de Operações</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
 <style>
   :root{
     --bg:#050b14; --panel:#0a1420; --panel2:#0d1a2a; --border:#1b2c42;
@@ -155,6 +162,91 @@
   #scoreCanvas{width:100%;height:180px;display:block;margin-top:10px}
   pre.preopen{white-space:pre-wrap;font-family:inherit;font-size:15px;line-height:1.55;margin:10px 0}
   @media(max-width:1100px){.params{grid-template-columns:repeat(2,1fr)}aside{display:none}}
+  /* ===== MOBILE ===== */
+  @media(max-width:760px){
+    .layout{display:block}
+    aside{display:block;width:auto;flex:none;border-right:none;
+      border-bottom:1px solid var(--border);padding:10px 12px 8px;
+      position:sticky;top:0;z-index:50;background:rgba(4,9,15,.96);
+      backdrop-filter:blur(8px)}
+    .logo{font-size:21px}
+    .logo small{display:inline;margin-left:8px;font-size:9px;letter-spacing:1.8px}
+    nav{margin-top:8px;display:flex;gap:6px;overflow-x:auto;
+      -webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
+    nav::-webkit-scrollbar{display:none}
+    nav .cap{display:none}
+    nav a{flex:0 0 auto;padding:9px 13px;margin:0;font-size:14px;
+      border:1px solid var(--border);border-radius:999px;white-space:nowrap}
+    nav a.active{border-left:1px solid var(--gold)}
+    main{padding:12px 12px calc(28px + env(safe-area-inset-bottom))}
+    .topbar{justify-content:flex-start;gap:8px}
+    .pill{font-size:12px;padding:7px 10px}
+    .btn{min-height:44px;padding:10px 14px}
+    h1{font-size:27px}
+    .kicker{font-size:11.5px}
+    .sub{font-size:14px}
+    .card{padding:15px 14px;border-radius:12px;margin-bottom:12px}
+    .bias-label{font-size:31px}
+    .bias-score{font-size:31px}
+    .reasons{gap:18px;font-size:14px}
+    .section-title{font-size:17px}
+    .params{grid-template-columns:repeat(2,1fr);gap:10px}
+    .param{padding:13px}
+    .param .value{font-size:31px}
+    .copy{min-height:44px}
+    .checks{gap:12px}
+    .copy-all{width:100%;margin-left:0;min-height:50px;font-size:16px}
+    .levels{grid-template-columns:repeat(2,1fr);gap:10px}
+    #extremosGrid{grid-template-columns:repeat(2,1fr) !important}
+    .level{padding:13px}
+    .level .lvalue{font-size:29px}
+    .bell{min-height:44px}
+    .price-now{font-size:24px}
+    .groups{grid-template-columns:1fr;gap:10px}
+    .pair-label{font-size:21px}
+    .pair-score{font-size:21px}
+    .pair-values{gap:20px}
+    .agenda-big{font-size:19px}
+    .event{gap:6px 12px}
+    .event .when{min-width:0}
+    .config-grid{grid-template-columns:1fr}
+    .config-input{font-size:16px;min-height:48px}
+    .ajuste-input{font-size:16px;min-height:44px}
+    input[type="checkbox"]{width:20px;height:20px;vertical-align:-4px}
+    #scoreCanvas{height:150px}
+    .touch-row{gap:6px 12px;font-size:13.5px}
+  }
+  @media(max-width:420px){
+    .params{grid-template-columns:repeat(2,1fr)}
+    .param .value{font-size:27px}
+    .level .lvalue{font-size:25px}
+    .bias-label{font-size:27px}
+    .bias-score{font-size:27px}
+  }
+
+  /* ===== MOBILE APP ===== */
+  .mobile-summary,.bottom-nav,#wakeBtn{display:none}
+  @media(max-width:760px){
+    aside nav{display:none}
+    .mobile-summary{display:flex;gap:10px;align-items:center;justify-content:space-between;
+      position:sticky;top:57px;z-index:49;margin:10px 0 12px;padding:10px 12px;
+      border:1px solid var(--border);border-radius:12px;background:rgba(10,20,32,.96);
+      backdrop-filter:blur(8px);font-size:13px;font-weight:800}
+    .mobile-summary .ms-bias{white-space:nowrap}
+    .mobile-summary .ms-price{color:var(--gold2);white-space:nowrap}
+    .mobile-summary .ms-near{color:var(--muted);text-align:right;font-weight:700}
+    #wakeBtn{display:inline-block}
+    .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;
+      background:rgba(4,9,15,.97);border-top:1px solid var(--border);
+      padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+      backdrop-filter:blur(10px)}
+    .bottom-nav a{flex:1;text-align:center;color:var(--muted);text-decoration:none;
+      font-size:11px;font-weight:800;padding:7px 2px;border-radius:10px;line-height:1.25}
+    .bottom-nav a .ic{display:block;font-size:19px;line-height:1.15}
+    .bottom-nav a.active{color:var(--gold2);background:#241b04}
+    main{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+    section.card{scroll-margin-top:128px}
+  }
 </style>
 </head>
 <body>
@@ -165,17 +257,26 @@
       <p class="cap">NAVEGAÇÃO PRINCIPAL</p>
       <a class="active" href="/">Operação</a>
       <a href="#agendaCard">Agenda</a>
+      <a href="#niveis">Níveis</a>
+      <a href="#extremos">Extremos</a>
+      <a href="#vtc">VTC</a>
       <a href="#confluencias">Análise</a>
       <a href="#parametros">Dados</a>
       <a href="#configuracoes">Configurações</a>
     </nav>
   </aside>
   <main>
+    <div class="mobile-summary" id="mobileSummary">
+      <span class="ms-bias" id="msBias">Viés —</span>
+      <span class="ms-price" id="msPrice">WDO est. —</span>
+      <span class="ms-near" id="msNear">nível mais perto —</span>
+    </div>
     <div class="topbar">
       <span class="pill" id="clock">— BRT</span>
       <span class="pill" id="connPill"><span class="dot"></span>DADOS CONECTADOS</span>
       <span class="pill amber" id="nextEventPill" style="display:none"></span>
       <button class="btn" id="soundBtn" title="Ativar som e notificação dos alertas">🔔 Alertas</button>
+      <button class="btn" id="wakeBtn" title="Manter a tela do celular acesa">☀ Tela acesa</button>
       <button class="btn" id="bcbBtn" title="Suspender o viés se o BCB intervir">BCB atuou</button>
     </div>
 
@@ -654,6 +755,7 @@ function checkTouch(price, rawLevels){
       const time = new Date().toLocaleTimeString("pt-BR");
       $("touchLog").textContent = `Último toque: ${def.phrase}${levels.provisorio ? " (nível provisório)" : ""} às ${time} (preço estimado ${Math.round(now)}, nível ${fmt(value,1)}). Aguarde o gatilho no Profit Pro.`;
       st.approachArmed = false;
+      buzz();
       if(voiceTouchOn) speak(def.phrase);
       if(soundOn && "Notification" in window && Notification.permission === "granted")
         new Notification("Charral — toque em nível", {body: def.phrase});
@@ -692,6 +794,7 @@ async function load(){
     renderPreOpen(s.preOpen);
     renderTouches(s.touches);
     drawScoreLine(s.scoreHistory);
+    updateMobileSummary(s);
     $("footer").textContent =
       `Charral · atualizado ${s.updatedAt || "—"} · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema`;
   }catch(e){
@@ -786,6 +889,7 @@ function checkExtraTouch(s){
       const card = $("level-" + item.key);
       if(card){ card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
       const conf = item.confluence >= 2 ? " com confluência" : "";
+      buzz();
       if(voiceTouchOn) speak(def.phrase + conf);
       $("touchLog").textContent =
         `Último toque: ${item.name}${conf} (preço estimado ${Math.round(now)}, nível ${fmt(item.value,1)}). Aguarde o gatilho no Profit Pro.`;
@@ -954,6 +1058,59 @@ function drawScoreLine(points){
     W - 220, Math.max(30, y(last.score) - 14));
 }
 
+
+function updateMobileSummary(s){
+  if(!s.bias) return;
+  const score = s.bias.score;
+  const color = score >= 25 ? "#4ade80" : score <= -25 ? "#f87171" : "#ffcf4d";
+  $("msBias").innerHTML =
+    `Viés <span style="color:${color}">${score > 0 ? "+" : ""}${score}</span>`;
+  const price = s.price && s.price.estimadoWdo;
+  $("msPrice").textContent = price ? `WDO est. ${Math.round(price)}` : "WDO est. —";
+  if(price && s.levelsAll && s.levelsAll.length){
+    const near = [...s.levelsAll].sort(
+      (a,b) => Math.abs(a.value - price) - Math.abs(b.value - price)
+    )[0];
+    const dist = Math.abs(near.value - price);
+    $("msNear").innerHTML =
+      `${near.name}<br>a ${fmt(dist,0)} pts${near.confluence >= 2 ? " 🔥" : ""}`;
+  }
+}
+
+// barra inferior: destaca a seção visível
+const spy = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if(!e.isIntersecting) return;
+    document.querySelectorAll("#bottomNav a").forEach(a =>
+      a.classList.toggle("active", a.dataset.target === e.target.id));
+  });
+}, {rootMargin: "-30% 0px -55% 0px"});
+["biasCard","niveis","extremos","vtc","agendaCard","configuracoes"]
+  .forEach(id => { const el = $(id); if(el) spy.observe(el); });
+
+// manter tela acesa (celular na mesa durante o pregão)
+let wakeLock = null;
+$("wakeBtn").onclick = async () => {
+  try{
+    if(wakeLock){
+      await wakeLock.release(); wakeLock = null;
+      $("wakeBtn").textContent = "☀ Tela acesa";
+    } else {
+      wakeLock = await navigator.wakeLock.request("screen");
+      $("wakeBtn").textContent = "☀ Tela acesa ✓";
+      wakeLock.addEventListener("release", () => {
+        wakeLock = null; $("wakeBtn").textContent = "☀ Tela acesa";
+      });
+    }
+  } catch(e){
+    $("wakeBtn").textContent = "☀ Indisponível";
+  }
+};
+
+function buzz(){
+  if(navigator.vibrate) navigator.vibrate([180, 80, 180]);
+}
+
 function tickDxyCountdown(){
   const el = $("dxyCountdown");
   if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
@@ -970,5 +1127,14 @@ setInterval(tickDxyCountdown, 1000);
 load();
 setInterval(load, 30000);
 </script>
+
+<nav class="bottom-nav" id="bottomNav">
+  <a href="#biasCard" data-target="biasCard"><span class="ic">◎</span>Viés</a>
+  <a href="#niveis" data-target="niveis"><span class="ic">≣</span>Níveis</a>
+  <a href="#extremos" data-target="extremos"><span class="ic">↕</span>Extremos</a>
+  <a href="#vtc" data-target="vtc"><span class="ic">◈</span>VTC</a>
+  <a href="#agendaCard" data-target="agendaCard"><span class="ic">◷</span>Agenda</a>
+  <a href="#configuracoes" data-target="configuracoes"><span class="ic">⚙</span>Config</a>
+</nav>
 </body>
 </html>
