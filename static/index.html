@@ -571,10 +571,11 @@ function renderBias(b, agenda){
     <div class="group"><h3>${g}${biasTag}<span class="gscore">grupo ${gs > 0 ? "+" : ""}${gs}</span></h3>
     ${rows.map(s => {
       const chg = s.change === null ? "—" :
-        (s.kind === "bp" ? `${s.change > 0 ? "+" : ""}${fmt(s.change,0)} bp`
+        ((s.kind === "bp" || s.kind === "futbp") ? `${s.change > 0 ? "+" : ""}${fmt(s.change,0)} bp`
                          : `${s.change > 0 ? "+" : ""}${fmt(s.change)}%`);
       const clsChg = s.change > 0 ? "up" : (s.change < 0 ? "down" : "");
-      const tag = !s.active ? `<span class="tag flat">fora do horário</span>`
+      const tag = (s.stale && s.ageMin !== null && s.ageMin > 180) ? `<span class="tag flat">dado velho · fora do score</span>`
+        : !s.active ? `<span class="tag flat">fora do horário</span>`
         : s.contribution > 0.05 ? `<span class="tag buy">pressão de compra</span>`
         : s.contribution < -0.05 ? `<span class="tag sell">pressão de venda</span>`
         : `<span class="tag flat">neutro</span>`;

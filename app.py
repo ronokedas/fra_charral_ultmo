@@ -54,8 +54,8 @@ SIGNALS = [
     ("Emergentes", "USD/ZAR", "ZAR=X", 5, +1, 0.70, "pct"),
     ("Emergentes", "USD/CLP", "CLP=X", 4, +1, 0.65, "pct"),
     ("Emergentes", "USD/COP", "COP=X", 4, +1, 0.65, "pct"),
-    ("Juros EUA", "Treasury 5 anos", "^FVX", 9, +1, 6.0, "bp"),
-    ("Juros EUA", "Treasury 10 anos", "^TNX", 6, +1, 6.0, "bp"),
+    ("Juros EUA", "Juros EUA 5 anos (ZF)", "ZF=F", 9, +1, 6.0, "futbp"),
+    ("Juros EUA", "Juros EUA 10 anos (ZN)", "ZN=F", 6, +1, 6.0, "futbp"),
     ("Risco", "S&P Futuro", "ES=F", 4, -1, 0.85, "pct"),
     ("Risco", "Nasdaq Futuro", "NQ=F", 3, -1, 1.05, "pct"),
     ("Risco", "VIX", "^VIX", 5, +1, 6.0, "pct"),
@@ -69,6 +69,9 @@ SIGNALS = [
 ]
 EUROPE_TICKERS = {"^STOXX50E", "^GDAXI"}
 ASIA_TICKERS = {"^HSI"}
+# Futuros de Treasury: preco sobe = juro cai. Duracao aprox. p/ converter
+# variacao de preco em bp de juro (ZF 5 anos, ZN 10 anos).
+FUT_DURATION = {"ZF=F": 4.5, "ZN=F": 8.0}
 
 
 def session_multiplier(ticker, now_brt):
@@ -165,7 +168,14 @@ def compute_bias(quotes, now_brt, bcb_flag):
             "active": False,
         }
         if q:
-            if kind == "bp":
+            if kind == "futbp":
+                dur = FUT_DURATION.get(ticker, 6.0)
+                change = -(q["price"] / q["prev"] - 1) * 10000 / dur if q["prev"] else 0.0
+                change60 = (
+                    -(q["price"] / q["hour_ago"] - 1) * 10000 / dur
+                    if q["hour_ago"] else 0.0
+                )
+            elif kind == "bp":
                 change = (q["price"] - q["prev"]) * 100.0
                 change60 = (
                     (q["price"] - q["hour_ago"]) * 100.0
@@ -182,6 +192,8 @@ def compute_bias(quotes, now_brt, bcb_flag):
                 ts = ts.replace(tzinfo=UTC)
             age = max(0.0, (now_utc - ts.astimezone(UTC)).total_seconds() / 60)
             mult = session_multiplier(ticker, now_brt)
+            if age > 180:
+                mult = 0.0  # dado velho (>3h) fora do score
             combined = 0.6 * change + 0.4 * change60
             z = combined / vol if vol else 0.0
             s = math.tanh(z / 1.2)
