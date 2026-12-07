@@ -1859,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
-        elif self.path in ("/manifest.json", "/icon.svg"):
+        elif self.path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js"):
             name = self.path.lstrip("/")
             file_path = STATIC_DIR / name
             if file_path.exists():
@@ -1868,6 +1868,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(
                     "Content-Type",
                     "application/manifest+json" if name.endswith(".json")
+                    else "application/javascript" if name.endswith(".js")
                     else "image/svg+xml",
                 )
                 self.send_header("Content-Length", str(len(body)))

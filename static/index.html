@@ -249,6 +249,7 @@
     section.card{scroll-margin-top:128px}
   }
 </style>
+<script src="/lightweight-charts.js"></script>
 </head>
 <body>
 <div class="layout">
@@ -396,7 +397,7 @@
         </div>
       </div>
       <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
-      <canvas id="priceCanvas" width="1400" height="620" style="width:100%;height:340px;display:block;margin-top:10px"></canvas>
+      <div id="priceChart" style="width:100%;height:430px;margin-top:6px"></div>
     </section>
 
     <section class="card" id="confluencias">
@@ -1138,7 +1139,7 @@ document.querySelectorAll(".candle-tf").forEach(btn => {
   btn.onclick = () => {
     candleTf = Number(btn.dataset.tf);
     localStorage.setItem("charralCandleTf", candleTf);
-    chartView = {start: null, end: null, follow: true};
+    tvFollow = true; tvLastKey = "";
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1146,7 +1147,7 @@ document.querySelectorAll(".chart-window").forEach(btn => {
   btn.onclick = () => {
     chartWindow = Number(btn.dataset.window);
     localStorage.setItem("charralChartWindow", chartWindow);
-    chartView = {start: null, end: null, follow: true};
+    tvFollow = true; tvLastKey = "";
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1159,11 +1160,86 @@ const LEVEL_COLORS = {
   vtcSupBaixa:"#38bdf8", vtcSupAlta:"#3b82f6",
 };
 
-let hoverCandle = null;
-let chartView = {start: null, end: null, follow: true};
+let tvChart = null, tvSeries = null, tvPriceLines = [];
+let tvLastKey = "", tvFollow = true;
+
+function ensureTvChart(){
+  if(tvChart || typeof LightweightCharts === "undefined") return;
+  const el = $("priceChart");
+  tvChart = LightweightCharts.createChart(el, {
+    height: 430,
+    layout: {
+      background: {type: "solid", color: "#0b1220"},
+      textColor: "#93a7bd",
+      fontSize: 12,
+    },
+    grid: {
+      vertLines: {color: "rgba(147,167,189,0.12)"},
+      horzLines: {color: "rgba(147,167,189,0.12)"},
+    },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal,
+      vertLine: {color: "#758696", style: 3, labelBackgroundColor: "#1b2c42"},
+      horzLine: {color: "#758696", style: 3, labelBackgroundColor: "#1b2c42"},
+    },
+    rightPriceScale: {borderColor: "#1b2c42"},
+    timeScale: {
+      borderColor: "#1b2c42",
+      timeVisible: true,
+      secondsVisible: false,
+      rightOffset: 6,
+    },
+    handleScroll: {mouseWheel: true, pressedMouseMove: true,
+                   horzTouchDrag: true, vertTouchDrag: false},
+    handleScale: {mouseWheel: true, pinch: true,
+                  axisPressedMouseMove: true},
+  });
+  tvSeries = tvChart.addCandlestickSeries({
+    upColor: "#089981", downColor: "#f23645",
+    wickUpColor: "#089981", wickDownColor: "#f23645",
+    borderVisible: false,
+    priceFormat: {type: "price", precision: 1, minMove: 0.5},
+  });
+  tvChart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+    if(!range || !tvSeries) return;
+    const bars = tvSeries.data().length;
+    tvFollow = range.to >= bars - 8;
+  });
+  tvChart.subscribeCrosshairMove(param => {
+    if(!param || !param.time || !param.seriesData) return;
+    const c = param.seriesData.get(tvSeries);
+    if(c) showOhlc(c, param.time);
+  });
+  new ResizeObserver(() => {
+    tvChart.applyOptions({width: el.clientWidth});
+  }).observe(el);
+  el.addEventListener("dblclick", () => {
+    tvFollow = true;
+    tvChart.timeScale().scrollToRealTime();
+  });
+}
+
+function showOhlc(c, time){
+  const el = $("chartOhlc");
+  if(!el) return;
+  const d = new Date((time + 10800) * 1000);
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  const diff = c.close - c.open;
+  const pct = c.open ? diff / c.open * 100 : 0;
+  el.innerHTML =
+    `<b>WDO estimado · ${candleTf}m</b> &nbsp; ${dd}/${mm} ${hh}:${mi} &nbsp;` +
+    `Abr <b>${fmt(c.open,1)}</b> &nbsp; Máx <b>${fmt(c.high,1)}</b> &nbsp; ` +
+    `Mín <b>${fmt(c.low,1)}</b> &nbsp; Fch <b>${fmt(c.close,1)}</b> &nbsp; ` +
+    `<span style="color:${diff >= 0 ? "#089981" : "#f23645"}">` +
+    `${diff >= 0 ? "+" : ""}${fmt(diff,1)} (${pct >= 0 ? "+" : ""}${fmt(pct,2)}%)</span>`;
+}
+
 function drawPriceChart(s){
-  const canvas = $("priceCanvas");
-  if(!canvas) return;
+  ensureTvChart();
+  if(!tvChart) return;
   document.querySelectorAll(".candle-tf").forEach(btn => {
     btn.style.borderColor =
       Number(btn.dataset.tf) === candleTf ? "var(--gold)" : "";
@@ -1176,13 +1252,8 @@ function drawPriceChart(s){
     btn.style.color =
       Number(btn.dataset.window) === chartWindow ? "var(--gold2)" : "";
   });
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width, H = canvas.height;
-  ctx.fillStyle = "#0b1220";
-  ctx.fillRect(0, 0, W, H);
 
   let points = s.priceHistory || [];
-  // segmento contínuo mais recente com velas de verdade
   const segments = [[]];
   points.forEach(p => {
     const seg = segments[segments.length - 1];
@@ -1190,7 +1261,8 @@ function drawPriceChart(s){
     segments[segments.length - 1].push(p);
   });
   let seg = segments[segments.length - 1] || [];
-  const nowBrt = new Date(new Date().toLocaleString("en-US", {timeZone:"America/Sao_Paulo"}));
+  const nowBrt = new Date(new Date().toLocaleString(
+    "en-US", {timeZone: "America/Sao_Paulo"}));
   const marketTime = nowBrt.getHours() * 60 + nowBrt.getMinutes() >= 535;
   const segRange = seg.length
     ? Math.max(...seg.map(p => p.price)) - Math.min(...seg.map(p => p.price))
@@ -1198,37 +1270,16 @@ function drawPriceChart(s){
   if(segments.length > 1 && !marketTime && (seg.length < 40 || segRange < 2))
     seg = segments[segments.length - 2];
   points = seg;
-  if(points.length < 2){
-    ctx.fillStyle = "#93a7bd"; ctx.font = "30px system-ui";
-    ctx.fillText("Coletando preço do pregão…", 60, H/2);
-    return;
-  }
+  if(points.length < 2) return;
 
-  // viewport por tempo absoluto (estilo TradingView)
   const bucketSec = candleTf * 60;
-  const lastEpoch = points[points.length-1].epoch;
-  const firstEpoch = points[0].epoch;
-  if(chartView.follow || !chartView.start){
-    const windowSec = (chartWindow || Math.max(60,
-      Math.round((lastEpoch - firstEpoch) / 60))) * 60;
-    chartView.end = lastEpoch + bucketSec;
-    chartView.start = chartView.end - windowSec;
-  }
-  points = points.filter(p =>
-    p.epoch >= chartView.start - bucketSec && p.epoch <= chartView.end);
-  if(points.length < 2){
-    ctx.fillStyle = "#93a7bd"; ctx.font = "30px system-ui";
-    ctx.fillText("Sem velas neste trecho — clique duplo para voltar", 60, H/2);
-    return;
-  }
-  // velas OHLC
   const candles = [];
   points.forEach(p => {
     const bucket = Math.floor(p.epoch / bucketSec) * bucketSec;
     const lastC = candles[candles.length - 1];
-    if(!lastC || lastC.bucket !== bucket){
-      candles.push({bucket, time:p.time, date:p.date, open:p.price,
-                    high:p.price, low:p.price, close:p.price});
+    if(!lastC || lastC.time !== bucket - 10800){
+      candles.push({time: bucket - 10800, open: p.price, high: p.price,
+                    low: p.price, close: p.price});
     } else {
       lastC.high = Math.max(lastC.high, p.price);
       lastC.low = Math.min(lastC.low, p.price);
@@ -1236,267 +1287,48 @@ function drawPriceChart(s){
     }
   });
 
-  const totalCandles = candles.length;
-  let lo = Math.min(...candles.map(c => c.low));
-  let hi = Math.max(...candles.map(c => c.high));
-  const pad = Math.max(6, (hi - lo) * 0.12);
-  lo -= pad; hi += pad;
-  const left = 16, right = W - 330, top = 18, bottom = H - 48;
-  const rangeSec = Math.max(bucketSec, chartView.end - chartView.start);
-  const slot = (right - left) / (rangeSec / bucketSec);
-  const cx = i => left +
-    (candles[i].bucket - chartView.start) / rangeSec * (right - left) + slot / 2;
-  const y = v => top + (hi - v) / (hi - lo) * (bottom - top);
-
-  // grade estilo TradingView
-  ctx.font = "21px system-ui";
-  for(let i = 0; i <= 5; i++){
-    const v = lo + (hi - lo) * i / 5;
-    ctx.strokeStyle = "rgba(147,167,189,0.14)"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(right, y(v)); ctx.stroke();
-    ctx.fillStyle = "#93a7bd";
-    ctx.fillText(fmt(v,0), right + 12, y(v) + 7);
+  const key = `${candleTf}|${candles[0].time}|${candles.length}`;
+  const savedRange = tvChart.timeScale().getVisibleLogicalRange();
+  if(key !== tvLastKey){
+    tvLastKey = key;
+    tvSeries.setData(candles);
+    if(tvFollow){
+      const windowBars = chartWindow
+        ? Math.round(chartWindow / candleTf) : candles.length;
+      tvChart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, candles.length - windowBars),
+        to: candles.length + 6,
+      });
+    } else if(savedRange){
+      tvChart.timeScale().setVisibleLogicalRange(savedRange);
+    }
+  } else {
+    tvSeries.update(candles[candles.length - 1]);
+    if(tvFollow) tvChart.timeScale().scrollToRealTime();
   }
-  for(let i = 0; i < candles.length; i += Math.max(1, Math.floor(candles.length/6))){
-    ctx.strokeStyle = "rgba(147,167,189,0.10)";
-    ctx.beginPath(); ctx.moveTo(cx(i), top); ctx.lineTo(cx(i), bottom); ctx.stroke();
-    ctx.fillStyle = "#93a7bd";
-    ctx.fillText(candles[i].time, cx(i) - 28, H - 14);
-  }
+  showOhlc(candles[candles.length - 1], candles[candles.length - 1].time);
 
-  const levels = (s.levelsAll || []).filter(l => l.value >= lo && l.value <= hi);
-  const drawnZones = [];
-  levels.filter(l => l.confluence >= 2).forEach(l => {
-    const near = levels.filter(o => Math.abs(o.value - l.value) <= 7);
-    const zLo = Math.min(...near.map(o => o.value));
-    const zHi = Math.max(...near.map(o => o.value));
-    if(drawnZones.some(z => Math.abs(z - l.value) <= 7)) return;
-    drawnZones.push(l.value);
-    ctx.fillStyle = "rgba(245,185,33,0.12)";
-    ctx.fillRect(left, y(zHi), right - left, Math.max(6, y(zLo) - y(zHi)));
-  });
-  levels.forEach(l => {
-    ctx.strokeStyle = LEVEL_COLORS[l.key] || "#93a7bd";
-    ctx.lineWidth = l.confluence >= 2 ? 2.5 : 1.6;
-    ctx.setLineDash(l.group === "paridade" ? [] : [9, 7]);
-    ctx.beginPath(); ctx.moveTo(left, y(l.value)); ctx.lineTo(right, y(l.value)); ctx.stroke();
-  });
-  ctx.setLineDash([]);
-
-  // velas
-  const bodyW = Math.max(3, Math.min(22, slot * 0.68));
-  candles.forEach((c, i) => {
-    const upC = c.close >= c.open;
-    const color = upC ? "#089981" : "#f23645";
-    ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.4, bodyW * 0.14);
-    ctx.beginPath(); ctx.moveTo(cx(i), y(c.high)); ctx.lineTo(cx(i), y(c.low)); ctx.stroke();
-    const yOpen = y(c.open), yClose = y(c.close);
-    ctx.fillStyle = color;
-    ctx.fillRect(cx(i) - bodyW/2, Math.min(yOpen, yClose), bodyW,
-                 Math.max(2.5, Math.abs(yClose - yOpen)));
-  });
-
-  // último preço: linha pontilhada + etiqueta na escala
-  const lastCandle = candles[candles.length - 1];
-  const lastPrice = lastCandle.close;
-  const upLast = lastCandle.close >= lastCandle.open;
-  ctx.strokeStyle = upLast ? "#089981" : "#f23645";
-  ctx.lineWidth = 1.4; ctx.setLineDash([4, 5]);
-  ctx.beginPath(); ctx.moveTo(left, y(lastPrice)); ctx.lineTo(right, y(lastPrice)); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = upLast ? "#089981" : "#f23645";
-  ctx.fillRect(right + 4, y(lastPrice) - 17, 92, 34);
-  ctx.fillStyle = "#fff"; ctx.font = "bold 22px system-ui";
-  ctx.fillText(fmt(lastPrice,0), right + 14, y(lastPrice) + 8);
-
-  // rótulos dos níveis
-  const labels = [...levels].sort((a,b) => y(a.value) - y(b.value));
-  let lastLabelY = -100;
-  ctx.font = "21px system-ui";
-  labels.forEach(l => {
-    let ly = Math.max(y(l.value) + 7, lastLabelY + 29);
-    lastLabelY = ly;
-    ctx.fillStyle = LEVEL_COLORS[l.key] || "#93a7bd";
-    const shortName = l.name
+  // linhas dos níveis (paridade, extremos, VTC)
+  tvPriceLines.forEach(line => tvSeries.removePriceLine(line));
+  tvPriceLines = (s.levelsAll || []).map(l => tvSeries.createPriceLine({
+    price: l.value,
+    color: LEVEL_COLORS[l.key] || "#93a7bd",
+    lineWidth: l.confluence >= 2 ? 2 : 1,
+    lineStyle: l.group === "paridade"
+      ? LightweightCharts.LineStyle.Solid
+      : LightweightCharts.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: (l.confluence >= 2 ? "🔥 " : "") + l.name
       .replace("Máxima (MaxDol)", "Máxima")
       .replace("Mínima (MinDol)", "Mínima")
       .replace("Extremo ", "Ext")
       .replace("superior", "sup")
       .replace("inferior", "inf")
       .replace("VTC Resistência", "VTC Res")
-      .replace("VTC Suporte", "VTC Sup");
-    ctx.fillText(
-      `${l.confluence >= 2 ? "🔥 " : ""}${shortName} ${fmt(l.value,1)}`,
-      right + 108, ly);
-  });
-
-  // OHLC da vela sob o mouse ou da última
-  const shown = (hoverCandle != null && candles[hoverCandle])
-    ? candles[hoverCandle] : lastCandle;
-  const diff = shown.close - shown.open;
-  const pct = shown.open ? diff / shown.open * 100 : 0;
-  const ohlcEl = $("chartOhlc");
-  if(ohlcEl){
-    ohlcEl.innerHTML =
-      `<b>WDO estimado · ${candleTf}m</b> &nbsp; ${shown.date || ""} ${shown.time} &nbsp;` +
-      `Abr <b>${fmt(shown.open,1)}</b> &nbsp; Máx <b>${fmt(shown.high,1)}</b> &nbsp; ` +
-      `Mín <b>${fmt(shown.low,1)}</b> &nbsp; Fch <b>${fmt(shown.close,1)}</b> &nbsp; ` +
-      `<span style="color:${diff >= 0 ? "#089981" : "#f23645"}">` +
-      `${diff >= 0 ? "+" : ""}${fmt(diff,1)} (${pct >= 0 ? "+" : ""}${fmt(pct,2)}%)</span>`;
-  }
-  canvas._candles = candles;
-  canvas._totalCandles = totalCandles;
-  canvas._view = {start: chartView.start, end: chartView.end};
-  canvas._plot = {left, right};
-  canvas._bucketSec = bucketSec;
-  canvas._lastEpoch = lastEpoch;
-  canvas._slot = slot;
-  canvas._left = left;
+      .replace("VTC Suporte", "VTC Sup"),
+  }));
 }
 
-
-(() => {
-  const canvas = $("priceCanvas");
-  canvas.style.cursor = "grab";
-  canvas.style.touchAction = "none";
-  const pointers = new Map();
-  let dragging = null;
-  let pinch = null;
-
-  function plotWidth(){
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    return (canvas._plot.right - canvas._plot.left) / scaleX;
-  }
-  function timeAt(clientX){
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const mx = (clientX - rect.left) * scaleX;
-    const {left, right} = canvas._plot;
-    const f = Math.max(0, Math.min(1, (mx - left) / (right - left)));
-    return chartView.start + f * (chartView.end - chartView.start);
-  }
-  function clampView(){
-    const range = chartView.end - chartView.start;
-    const minRange = 5 * 60, maxRange = 3 * 24 * 3600;
-    if(range < minRange){
-      const mid = (chartView.start + chartView.end) / 2;
-      chartView.start = mid - minRange / 2;
-      chartView.end = mid + minRange / 2;
-    } else if(range > maxRange){
-      const mid = (chartView.start + chartView.end) / 2;
-      chartView.start = mid - maxRange / 2;
-      chartView.end = mid + maxRange / 2;
-    }
-    // colado na ponta = modo ao vivo; longe dela, fica onde o usuário deixou
-    chartView.follow =
-      canvas._lastEpoch != null &&
-      chartView.end >= canvas._lastEpoch - (canvas._bucketSec || 60);
-  }
-  function zoomAt(centerTime, factor){
-    if(!chartView.start) return;
-    chartView.start = centerTime - (centerTime - chartView.start) * factor;
-    chartView.end = centerTime + (chartView.end - centerTime) * factor;
-    clampView();
-    if(lastState) drawPriceChart(lastState);
-  }
-
-  canvas.addEventListener("pointerdown", e => {
-    canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    if(pointers.size === 1){
-      dragging = {x: e.clientX, start: chartView.start, end: chartView.end};
-      canvas.style.cursor = "grabbing";
-    } else if(pointers.size === 2){
-      const [a, b] = [...pointers.values()];
-      pinch = {
-        dist: Math.hypot(a.x - b.x, a.y - b.y),
-        center: timeAt((a.x + b.x) / 2),
-      };
-      dragging = null;
-    }
-  });
-  canvas.addEventListener("pointermove", e => {
-    if(pointers.has(e.pointerId))
-      pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    if(pointers.size === 2 && pinch){
-      const [a, b] = [...pointers.values()];
-      const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      if(Math.abs(dist - pinch.dist) > 8){
-        zoomAt(pinch.center, pinch.dist / dist);
-        pinch.dist = dist;
-      }
-      return;
-    }
-    if(dragging){
-      const range = dragging.end - dragging.start;
-      const dt = -(e.clientX - dragging.x) / plotWidth() * range;
-      chartView.start = dragging.start + dt;
-      chartView.end = dragging.end + dt;
-      clampView();
-      if(lastState) drawPriceChart(lastState);
-      return;
-    }
-    if(!canvas._candles || !canvas._plot) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const mx = (e.clientX - rect.left) * scaleX;
-    let best = 0, bestDist = Infinity;
-    canvas._candles.forEach((c, i) => {
-      const rangeSec = chartView.end - chartView.start;
-      const cx = canvas._plot.left +
-        (c.bucket - chartView.start) / rangeSec *
-        (canvas._plot.right - canvas._plot.left);
-      const d = Math.abs(cx - mx);
-      if(d < bestDist){ bestDist = d; best = i; }
-    });
-    hoverCandle = best;
-    if(lastState) drawPriceChart(lastState);
-  });
-  const endPointer = e => {
-    pointers.delete(e.pointerId);
-    if(pointers.size < 2) pinch = null;
-    if(pointers.size === 0){
-      dragging = null;
-      canvas.style.cursor = "grab";
-    }
-  };
-  canvas.addEventListener("pointerup", endPointer);
-  canvas.addEventListener("pointercancel", endPointer);
-  canvas.addEventListener("pointerleave", () => {
-    hoverCandle = null;
-    if(lastState) drawPriceChart(lastState);
-  });
-  // fallback mouse clássico (alguns ambientes não emitem pointermove)
-  canvas.addEventListener("mousedown", e => {
-    if(pointers.size) return;
-    dragging = {x: e.clientX, start: chartView.start, end: chartView.end};
-    canvas.style.cursor = "grabbing";
-  });
-  window.addEventListener("mousemove", e => {
-    if(!dragging || pointers.size) return;
-    const range = dragging.end - dragging.start;
-    const dt = -(e.clientX - dragging.x) / plotWidth() * range;
-    chartView.start = dragging.start + dt;
-    chartView.end = dragging.end + dt;
-    clampView();
-    if(lastState) drawPriceChart(lastState);
-  });
-  window.addEventListener("mouseup", () => {
-    if(pointers.size === 0){
-      dragging = null;
-      canvas.style.cursor = "grab";
-    }
-  });
-  canvas.addEventListener("wheel", e => {
-    e.preventDefault();
-    zoomAt(timeAt(e.clientX), e.deltaY > 0 ? 1.16 : 0.86);
-  }, {passive: false});
-  canvas.addEventListener("dblclick", () => {
-    chartView = {start: null, end: null, follow: true};
-    if(lastState) drawPriceChart(lastState);
-  });
-})();
 function tickDxyCountdown(){
   const el = $("dxyCountdown");
   if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
