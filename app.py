@@ -916,6 +916,7 @@ def price_loop():
 # HISTÓRICO DE PREÇO ESTIMADO (gráfico ao vivo, 1 ponto/min)
 # ============================================================
 _LAST_PRICE_LOG = [0.0]
+_BACKFILL_DAY = [None]
 
 
 def log_price(price):
@@ -946,6 +947,10 @@ def backfill_price_history(basis):
             "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
         )
         today = datetime.now(BRT).date()
+        if _BACKFILL_DAY[0] == today:
+            conn.close()
+            return
+        _BACKFILL_DAY[0] = today
         rows = conn.execute(
             "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 400"
         ).fetchall()
@@ -958,6 +963,13 @@ def backfill_price_history(basis):
             return
         hist = yf.Ticker("BRL=X").history(period="1d", interval="1m")
         if hist is None or hist.empty:
+            conn.close()
+            return
+        today_hist = [
+            ts for ts in hist.index
+            if ts.to_pydatetime().astimezone(BRT).date() == today
+        ]
+        if len(today_hist) < 20:
             conn.close()
             return
         # substitui os pontos esparsos do dia pela série M1 completa
