@@ -931,6 +931,7 @@ function checkExtraTouch(s){
       if(voiceTouchOn) speak(def.phrase + conf);
       $("touchLog").textContent =
         `Último toque: ${item.name}${conf} (preço estimado ${Math.round(now)}, nível ${fmt(item.value,1)}). Aguarde o gatilho no Profit Pro.`;
+    }
   });
 }
 
