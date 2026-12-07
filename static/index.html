@@ -1222,7 +1222,7 @@ function ensureTvChart(){
 function showOhlc(c, time){
   const el = $("chartOhlc");
   if(!el) return;
-  const d = new Date((time + 10800) * 1000);
+  const d = new Date(time * 1000);
   const dd = String(d.getUTCDate()).padStart(2, "0");
   const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
   const hh = String(d.getUTCHours()).padStart(2, "0");
