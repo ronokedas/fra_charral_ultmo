@@ -1517,6 +1517,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "index.html ausente"}, 500)
         elif self.path == "/health":
             self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
+        elif self.path == "/api/config":
+            if not _require_admin(self):
+                return
+            config = load_config()
+            if not config.get("whatsappApiUrl"):
+                config["whatsappApiUrl"] = WHATSAPP_API_URL
+            self._json({"ok": True, "config": config})
         elif self.path == "/api/state":
             with LOCK:
                 snapshot = dict(STATE)
