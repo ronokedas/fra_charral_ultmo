@@ -1138,7 +1138,7 @@ document.querySelectorAll(".candle-tf").forEach(btn => {
   btn.onclick = () => {
     candleTf = Number(btn.dataset.tf);
     localStorage.setItem("charralCandleTf", candleTf);
-    chartView = {count: null, offset: 0};
+    chartView = {start: null, end: null, follow: true};
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1146,7 +1146,7 @@ document.querySelectorAll(".chart-window").forEach(btn => {
   btn.onclick = () => {
     chartWindow = Number(btn.dataset.window);
     localStorage.setItem("charralChartWindow", chartWindow);
-    chartView = {count: null, offset: 0};
+    chartView = {start: null, end: null, follow: true};
     if(lastState) drawPriceChart(lastState);
   };
 });
@@ -1160,7 +1160,7 @@ const LEVEL_COLORS = {
 };
 
 let hoverCandle = null;
-let chartView = {count: null, offset: 0};
+let chartView = {start: null, end: null, follow: true};
 function drawPriceChart(s){
   const canvas = $("priceCanvas");
   if(!canvas) return;
@@ -1198,19 +1198,30 @@ function drawPriceChart(s){
   if(segments.length > 1 && !marketTime && (seg.length < 40 || segRange < 2))
     seg = segments[segments.length - 2];
   points = seg;
-  if(chartWindow && points.length && !chartView.count){
-    const cutoff = points[points.length-1].epoch - chartWindow * 60;
-    const filtered = points.filter(p => p.epoch >= cutoff);
-    if(filtered.length >= 8) points = filtered;
-  }
   if(points.length < 2){
     ctx.fillStyle = "#93a7bd"; ctx.font = "30px system-ui";
     ctx.fillText("Coletando preço do pregão…", 60, H/2);
     return;
   }
 
-  // velas OHLC
+  // viewport por tempo absoluto (estilo TradingView)
   const bucketSec = candleTf * 60;
+  const lastEpoch = points[points.length-1].epoch;
+  const firstEpoch = points[0].epoch;
+  if(chartView.follow || !chartView.start){
+    const windowSec = (chartWindow || Math.max(60,
+      Math.round((lastEpoch - firstEpoch) / 60))) * 60;
+    chartView.end = lastEpoch + bucketSec;
+    chartView.start = chartView.end - windowSec;
+  }
+  points = points.filter(p =>
+    p.epoch >= chartView.start - bucketSec && p.epoch <= chartView.end);
+  if(points.length < 2){
+    ctx.fillStyle = "#93a7bd"; ctx.font = "30px system-ui";
+    ctx.fillText("Sem velas neste trecho — clique duplo para voltar", 60, H/2);
+    return;
+  }
+  // velas OHLC
   const candles = [];
   points.forEach(p => {
     const bucket = Math.floor(p.epoch / bucketSec) * bucketSec;
@@ -1226,19 +1237,15 @@ function drawPriceChart(s){
   });
 
   const totalCandles = candles.length;
-  if(chartView.count){
-    const end = Math.max(chartView.count,
-      totalCandles - chartView.offset);
-    candles.splice(0, Math.max(0, end - chartView.count));
-    candles.length = Math.min(candles.length, chartView.count);
-  }
   let lo = Math.min(...candles.map(c => c.low));
   let hi = Math.max(...candles.map(c => c.high));
   const pad = Math.max(6, (hi - lo) * 0.12);
   lo -= pad; hi += pad;
   const left = 16, right = W - 330, top = 18, bottom = H - 48;
-  const slot = (right - left) / Math.max(candles.length, 1);
-  const cx = i => left + slot * (i + 0.5);
+  const rangeSec = Math.max(bucketSec, chartView.end - chartView.start);
+  const slot = (right - left) / (rangeSec / bucketSec);
+  const cx = i => left +
+    (candles[i].bucket - chartView.start) / rangeSec * (right - left) + slot / 2;
   const y = v => top + (hi - v) / (hi - lo) * (bottom - top);
 
   // grade estilo TradingView
@@ -1339,6 +1346,10 @@ function drawPriceChart(s){
   }
   canvas._candles = candles;
   canvas._totalCandles = totalCandles;
+  canvas._view = {start: chartView.start, end: chartView.end};
+  canvas._plot = {left, right};
+  canvas._bucketSec = bucketSec;
+  canvas._lastEpoch = lastEpoch;
   canvas._slot = slot;
   canvas._left = left;
 }
@@ -1348,65 +1359,103 @@ function drawPriceChart(s){
   const canvas = $("priceCanvas");
   canvas.style.cursor = "grab";
   canvas.style.touchAction = "none";
-  let dragging = null;
   const pointers = new Map();
-  let pinchDist = null;
+  let dragging = null;
+  let pinch = null;
 
-  function ensureView(){
-    if(!chartView.count && canvas._candles)
-      chartView.count = canvas._candles.length;
+  function plotWidth(){
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    return (canvas._plot.right - canvas._plot.left) / scaleX;
   }
+  function timeAt(clientX){
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const mx = (clientX - rect.left) * scaleX;
+    const {left, right} = canvas._plot;
+    const f = Math.max(0, Math.min(1, (mx - left) / (right - left)));
+    return chartView.start + f * (chartView.end - chartView.start);
+  }
+  function clampView(){
+    const range = chartView.end - chartView.start;
+    const minRange = 5 * 60, maxRange = 3 * 24 * 3600;
+    if(range < minRange){
+      const mid = (chartView.start + chartView.end) / 2;
+      chartView.start = mid - minRange / 2;
+      chartView.end = mid + minRange / 2;
+    } else if(range > maxRange){
+      const mid = (chartView.start + chartView.end) / 2;
+      chartView.start = mid - maxRange / 2;
+      chartView.end = mid + maxRange / 2;
+    }
+    // colado na ponta = modo ao vivo; longe dela, fica onde o usuário deixou
+    chartView.follow =
+      canvas._lastEpoch != null &&
+      chartView.end >= canvas._lastEpoch - (canvas._bucketSec || 60);
+  }
+  function zoomAt(centerTime, factor){
+    if(!chartView.start) return;
+    chartView.start = centerTime - (centerTime - chartView.start) * factor;
+    chartView.end = centerTime + (chartView.end - centerTime) * factor;
+    clampView();
+    if(lastState) drawPriceChart(lastState);
+  }
+
   canvas.addEventListener("pointerdown", e => {
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if(pointers.size === 1){
-      ensureView();
-      dragging = {x: e.clientX, offset: chartView.offset};
+      dragging = {x: e.clientX, start: chartView.start, end: chartView.end};
       canvas.style.cursor = "grabbing";
     } else if(pointers.size === 2){
       const [a, b] = [...pointers.values()];
-      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinch = {
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+        center: timeAt((a.x + b.x) / 2),
+      };
       dragging = null;
     }
   });
   canvas.addEventListener("pointermove", e => {
     if(pointers.has(e.pointerId))
       pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    const rect = canvas.getBoundingClientRect();
-    if(pointers.size === 2 && pinchDist){
+    if(pointers.size === 2 && pinch){
       const [a, b] = [...pointers.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      if(Math.abs(dist - pinchDist) > 12){
-        ensureView();
-        const factor = pinchDist / dist;
-        chartView.count = Math.max(12, Math.min(
-          canvas._totalCandles || 600,
-          Math.round(chartView.count * factor)));
-        pinchDist = dist;
-        if(lastState) drawPriceChart(lastState);
+      if(Math.abs(dist - pinch.dist) > 8){
+        zoomAt(pinch.center, pinch.dist / dist);
+        pinch.dist = dist;
       }
       return;
     }
-    if(dragging && canvas._slot){
-      const scaleX = canvas.width / rect.width;
-      const moved = (e.clientX - dragging.x) * scaleX / canvas._slot;
-      const maxOffset = Math.max(0,
-        (canvas._totalCandles || 0) - (chartView.count || 0));
-      chartView.offset = Math.max(0, Math.min(maxOffset,
-        Math.round(dragging.offset + moved)));
+    if(dragging){
+      const range = dragging.end - dragging.start;
+      const dt = -(e.clientX - dragging.x) / plotWidth() * range;
+      chartView.start = dragging.start + dt;
+      chartView.end = dragging.end + dt;
+      clampView();
       if(lastState) drawPriceChart(lastState);
       return;
     }
-    if(!canvas._candles) return;
+    if(!canvas._candles || !canvas._plot) return;
+    const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
     const mx = (e.clientX - rect.left) * scaleX;
-    const idx = Math.floor((mx - canvas._left) / canvas._slot);
-    hoverCandle = Math.max(0, Math.min(canvas._candles.length - 1, idx));
+    let best = 0, bestDist = Infinity;
+    canvas._candles.forEach((c, i) => {
+      const rangeSec = chartView.end - chartView.start;
+      const cx = canvas._plot.left +
+        (c.bucket - chartView.start) / rangeSec *
+        (canvas._plot.right - canvas._plot.left);
+      const d = Math.abs(cx - mx);
+      if(d < bestDist){ bestDist = d; best = i; }
+    });
+    hoverCandle = best;
     if(lastState) drawPriceChart(lastState);
   });
   const endPointer = e => {
     pointers.delete(e.pointerId);
-    if(pointers.size < 2) pinchDist = null;
+    if(pointers.size < 2) pinch = null;
     if(pointers.size === 0){
       dragging = null;
       canvas.style.cursor = "grab";
@@ -1420,15 +1469,10 @@ function drawPriceChart(s){
   });
   canvas.addEventListener("wheel", e => {
     e.preventDefault();
-    ensureView();
-    const factor = e.deltaY > 0 ? 1.18 : 0.85;
-    chartView.count = Math.max(12, Math.min(
-      canvas._totalCandles || 600,
-      Math.round(chartView.count * factor)));
-    if(lastState) drawPriceChart(lastState);
+    zoomAt(timeAt(e.clientX), e.deltaY > 0 ? 1.16 : 0.86);
   }, {passive: false});
   canvas.addEventListener("dblclick", () => {
-    chartView = {count: null, offset: 0};
+    chartView = {start: null, end: null, follow: true};
     if(lastState) drawPriceChart(lastState);
   });
 })();
