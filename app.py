@@ -798,8 +798,20 @@ def fetch_spot():
             "timestamp": cot.get("create_date"),
         }
     except Exception as e:
-        print(f"[spot] {e}", flush=True)
-        return None
+        print(f"[spot] AwesomeAPI indisponível ({e}); tentando Yahoo BRL=X", flush=True)
+    # Fallback: Yahoo BRL=X (a AwesomeAPI limita IPs de datacenter)
+    try:
+        hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
+        if hist is not None and not hist.empty:
+            last = hist.iloc[-1]
+            return {
+                "bid": float(last["Close"]),
+                "ask": float(last["Close"]),
+                "timestamp": hist.index[-1].strftime("%Y-%m-%d %H:%M:%S"),
+            }
+    except Exception as e:
+        print(f"[spot] Yahoo BRL=X falhou: {e}", flush=True)
+    return None
 
 
 def fetch_mesa_futuro():
