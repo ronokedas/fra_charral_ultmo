@@ -1190,7 +1190,10 @@ function drawPriceChart(s){
     segments[segments.length - 1].push(p);
   });
   let seg = segments[segments.length - 1] || [];
-  if(seg.length < 40 && segments.length > 1) seg = segments[segments.length - 2];
+  const nowBrt = new Date(new Date().toLocaleString("en-US", {timeZone:"America/Sao_Paulo"}));
+  const marketTime = nowBrt.getHours() * 60 + nowBrt.getMinutes() >= 535;
+  if(seg.length < 40 && segments.length > 1 && !marketTime)
+    seg = segments[segments.length - 2];
   points = seg;
   if(chartWindow && points.length){
     const cutoff = points[points.length-1].epoch - chartWindow * 60;
