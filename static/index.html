@@ -58,8 +58,8 @@
   #biasCard.neg{background:linear-gradient(120deg,#2a0d10,#140a10);border-color:var(--red)}
   #biasCard.neu{background:linear-gradient(120deg,#2a2105,#141005);border-color:var(--amber)}
   .bias-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-  .bias-label{font-size:44px;font-weight:900;line-height:1.05}
-  .bias-score{font-size:44px;font-weight:900}
+  .bias-label{font-size:40px;font-weight:900;line-height:1.05}
+  .bias-score{font-size:40px;font-weight:900}
   .bias-meta{color:var(--muted);font-size:14px;margin-top:6px}
   .bar{position:relative;height:14px;border-radius:8px;margin:18px 0 6px;
     background:linear-gradient(90deg,var(--red),#334155 50%,var(--green))}
@@ -110,16 +110,16 @@
   .tag.flat{background:#1e293b;color:var(--muted)}
   .stale{opacity:.45}
   /* destaque Europa x USD/MXN */
-  .pair-card{border:2px solid var(--amber);border-radius:12px;padding:16px 18px;
-    margin-top:14px;background:linear-gradient(120deg,#2a2105,#141005)}
+  .pair-card{border:2px solid var(--amber);border-radius:14px;padding:18px 20px;
+    margin-bottom:16px;background:linear-gradient(120deg,#2a2105,#141005)}
   .pair-card.vendedora{border-color:var(--red);background:linear-gradient(120deg,#2a0d10,#140a10)}
   .pair-card.compradora{border-color:var(--green);background:linear-gradient(120deg,#06351c,#071a10)}
   .pair-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-  .pair-label{font-size:27px;font-weight:900;line-height:1.1}
-  .pair-score{font-size:27px;font-weight:900}
-  .pair-values{display:flex;gap:36px;flex-wrap:wrap;margin-top:10px;font-size:16px}
+  .pair-label{font-size:40px;font-weight:900;line-height:1.1}
+  .pair-score{font-size:40px;font-weight:900}
+  .pair-values{display:flex;gap:36px;flex-wrap:wrap;margin-top:12px;font-size:15px}
   .pair-values b{font-size:20px}
-  .pair-explain{color:#c7d5e4;margin-top:10px;font-size:14.5px}
+  .pair-explain{color:var(--muted);margin-top:12px;font-size:12.5px}
   /* agenda */
   #agendaCard.amber{background:linear-gradient(120deg,#3a2a05,#171106);border-color:var(--amber)}
   #agendaCard.red{background:linear-gradient(120deg,#3d0d12,#170a0c);border-color:var(--red)}
@@ -204,7 +204,8 @@
     .bell{min-height:44px}
     .price-now{font-size:24px}
     .groups{grid-template-columns:1fr;gap:10px}
-    .pair-label{font-size:21px}
+    .pair-label{font-size:27px}
+    .pair-score{font-size:27px}
     .pair-score{font-size:21px}
     .pair-values{gap:20px}
     .agenda-big{font-size:19px}
@@ -553,6 +554,8 @@ function renderBias(b, agenda){
         <div class="pair-label">${pair.label}</div>
         <div class="pair-score">${pair.score > 0 ? "+" : ""}${pair.score} / 100</div>
       </div>
+      <div class="bar"><div class="marker" style="left:${(pair.score + 100) / 2}%"></div></div>
+      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
       <div class="pair-values">
         <span>Europa (Euro Stoxx + DAX) <b class="${cls(pair.europeChange)}">${arrow(pair.europeChange)} ${pair.europeChange > 0 ? "+" : ""}${fmt(pair.europeChange)}%</b></span>
         <span>USD/MXN <b class="${cls(pair.mxnChange)}">${arrow(pair.mxnChange)} ${pair.mxnChange > 0 ? "+" : ""}${fmt(pair.mxnChange)}%</b></span>
