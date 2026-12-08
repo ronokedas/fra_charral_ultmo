@@ -475,22 +475,51 @@ def buscar_taxa_di():
         return None, None
 
 
+_LETRAS_VENCIMENTO = "FGHJKMNQUVXZ"
+
+
+def _simbolo_wdo_vigente(dia_referencia):
+    ano, mes = dia_referencia.year, dia_referencia.month + 1
+    if mes > 12:
+        ano, mes = ano + 1, 1
+    return f"WDO{_LETRAS_VENCIMENTO[mes - 1]}{ano % 100:02d}"
+
+
 def buscar_dolar_futuro(dia_referencia):
+    """DOLAnterior = FECHAMENTO do pregao anterior (planilha do Rosano).
+    Correcao 08/12/2026: antes pegava ajuste_anterior da Mesa do Dolar
+    (5694 em 07/12 contra fechamento 5713). Ajuste nunca e fechamento.
+    Fonte: brapi, campo close do WDO vigente."""
+    simbolo = _simbolo_wdo_vigente(dia_referencia)
     try:
         r = requests.get(
-            "https://mesadodolar.com.br/api/v1/futuro",
-            timeout=15, headers=HEADERS,
-        )
+            "https://brapi.dev/api/v2/futures/historical",
+            params={"symbol": simbolo,
+                    "startDate": (dia_referencia - timedelta(days=10)).isoformat(),
+                    "endDate": dia_referencia.isoformat()},
+            timeout=20, headers=HEADERS)
+        r.raise_for_status()
+        historico = ((r.json().get("future") or {}).get("history")) or []
+        for item in historico:
+            item_data = datetime.fromtimestamp(item["date"], UTC).date()
+            if item_data == dia_referencia and item.get("close"):
+                valor = int(round(float(item["close"])))
+                fonte = f"brapi {simbolo} \u00b7 fechamento {dia_referencia:%d/%m}"
+                print(f"[dol] {valor} ({fonte})", flush=True)
+                return valor, fonte
+    except Exception as e:
+        print(f"[dol] erro brapi: {e}", flush=True)
+    try:
+        r = requests.get("https://mesadodolar.com.br/api/v1/futuro",
+                         timeout=15, headers=HEADERS)
         r.raise_for_status()
         mn = r.json()["dados"]["mais_negociado"]
-        ajuste = mn.get("ajuste_anterior")
-        if ajuste is None:
-            ajuste = mn.get("preco")
-        if ajuste is None:
-            return None
-        return int(round(float(ajuste) * 1000))
+        if mn.get("preco"):
+            return (int(round(float(mn["preco"]) * 1000)),
+                    "Mesa do Dolar \u00b7 ultimo preco (fallback, conferir)")
     except Exception:
-        return None
+        pass
+    return None, None
 
 
 def _dxy_fechamento_anterior(dia_operacao):
@@ -578,7 +607,7 @@ def operacao_alvo(agora):
 def coletar_base(dia_operacao):
     """Coleta os 4 parâmetros fixos (sem DXY) para o pregão alvo."""
     dia_referencia = ultimo_dia_util(dia_operacao)
-    dol = buscar_dolar_futuro(dia_referencia)
+    dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
     taxa, fonte_taxa = buscar_taxa_di()
     ptax = buscar_ptax(dia_referencia)
     spot, fonte_spot = buscar_comercial_fechamento(dia_referencia)
@@ -631,6 +660,7 @@ def coletar_base(dia_operacao):
             "DiasDI": dias_di,
         },
         "sources": {
+            "DOLAnterior": fonte_dol,
             "USDComercial": fonte_com,
             "PTAX": ptax,
             "TaxaDI": fonte_taxa,
