@@ -1346,6 +1346,8 @@ def compute_extremos(params):
         "maximaAnterior": maxima,
         "minimaAnterior": minima,
         "referencia": raw.get("referencia"),
+        "contrato": raw.get("contrato") or "WDO (mini)",
+        "fonte": raw.get("fonte"),
         "levels": levels,
     }
 
