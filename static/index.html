@@ -876,7 +876,7 @@ function renderExtremosVtc(s){
   const ext = s.extremos;
   if(ext){
     $("extremosSub").textContent =
-      `Pregão anterior ${ext.referencia || ""}: máxima ${fmt(ext.maximaAnterior,1)} · mínima ${fmt(ext.minimaAnterior,1)}. Alerta sempre ativo.`;
+      `Pregão anterior ${ext.referencia || ""} · mini dólar (WDO): máxima ${fmt(ext.maximaAnterior,1)} · mínima ${fmt(ext.minimaAnterior,1)}. Alerta sempre ativo.`;
     $("extremosGrid").innerHTML = EXTRA_DEFS.slice(0,6)
       .map(d => extraCard(d, ext.levels[d.key], s.price, byKey[d.key])).join("");
   } else {

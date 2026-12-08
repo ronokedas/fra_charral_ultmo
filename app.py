@@ -565,6 +565,100 @@ def buscar_dolar_futuro(dia_referencia):
     return None, None
 
 
+def buscar_extremos_mini(dia_referencia):
+    """Extremos do pregão anterior = máxima/mínima do MINI (WDO).
+
+    Correção 08/12/2026 (Alexandre Charral): o extremo é do mini
+    dólar, não do dólar cheio — tem dia em que máxima/mínima dos
+    dois diferem (08/12: WDO 5823,5/5724,0 × DOL 5823,0/5725,5).
+    Antes vinha do DOL via Mesa do Dólar sem parâmetro de contrato.
+
+    Fonte primária: Mesa do Dólar com `contrato=WDO` (consulta
+    pública B3, atraso 15 min; às 20h o pregão já fechou). Só
+    aceita o vencimento vigente com último negócio no dia de
+    referência após 17h BRT — senão é extremo parcial/de outro dia.
+    Fallback: brapi, high/low do WDO vigente na data exata (útil
+    para corrigir base já congelada de dia passado, quando a Mesa
+    já mostra o pregão corrente).
+    """
+    simbolo = _simbolo_wdo_vigente(dia_referencia)
+    try:
+        r = requests.get(
+            "https://mesadodolar.com.br/api/v1/futuro",
+            params={"contrato": "WDO"},
+            timeout=15, headers=HEADERS,
+        )
+        r.raise_for_status()
+        for venc in r.json()["dados"].get("vencimentos") or []:
+            if venc.get("simbolo") != simbolo:
+                continue
+            if not venc.get("maximo") or not venc.get("minimo"):
+                continue
+            if not venc.get("ultimo_negocio_em"):
+                continue
+            quando = datetime.fromisoformat(
+                venc["ultimo_negocio_em"].replace("Z", "+00:00")
+            ).astimezone(BRT)
+            maxima = round(float(venc["maximo"]) * 1000, 1)
+            minima = round(float(venc["minimo"]) * 1000, 1)
+            if (quando.date() == dia_referencia and quando.hour >= 17
+                    and 3000 < minima < maxima < 9000):
+                extremos = {
+                    "maximaAnterior": maxima,
+                    "minimaAnterior": minima,
+                    "referencia": dia_referencia.strftime("%d/%m/%Y"),
+                    "contrato": "WDO (mini)",
+                    "simbolo": simbolo,
+                    "fonte": (f"Mesa do Dólar {simbolo} · máxima/mínima "
+                              f"do mini {dia_referencia:%d/%m}"),
+                }
+                print(f"[extremos] mini {maxima}/{minima} "
+                      f"({extremos['fonte']})", flush=True)
+                return extremos
+            print(f"[extremos] Mesa {simbolo} último negócio {quando} "
+                  f"não fecha {dia_referencia}", flush=True)
+    except Exception as e:
+        print(f"[extremos] erro Mesa WDO: {e}", flush=True)
+    try:
+        r = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={
+                "symbol": simbolo,
+                "startDate": (dia_referencia - timedelta(days=10)).isoformat(),
+                "endDate": dia_referencia.isoformat(),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        historico = ((r.json().get("future") or {}).get("history")) or []
+        for item in historico:
+            item_data = datetime.fromtimestamp(item["date"], UTC).date()
+            if item_data != dia_referencia:
+                continue
+            if not item.get("high") or not item.get("low"):
+                continue
+            maxima = round(float(item["high"]), 1)
+            minima = round(float(item["low"]), 1)
+            if 3000 < minima < maxima < 9000:
+                extremos = {
+                    "maximaAnterior": maxima,
+                    "minimaAnterior": minima,
+                    "referencia": dia_referencia.strftime("%d/%m/%Y"),
+                    "contrato": "WDO (mini)",
+                    "simbolo": simbolo,
+                    "fonte": (f"brapi {simbolo} · máxima/mínima "
+                              f"do mini {dia_referencia:%d/%m} (fallback)"),
+                }
+                print(f"[extremos] mini {maxima}/{minima} "
+                      f"({extremos['fonte']})", flush=True)
+                return extremos
+        print(f"[extremos] brapi {simbolo} sem máxima/mínima de "
+              f"{dia_referencia}", flush=True)
+    except Exception as e:
+        print(f"[extremos] erro brapi: {e}", flush=True)
+    return None
+
+
 def _dxy_fechamento_anterior(dia_operacao):
     hist = yf.Ticker("DX-Y.NYB").history(period="10d", interval="1d")
     if hist is None or hist.empty:
@@ -580,30 +674,43 @@ def _dxy_fechamento_anterior(dia_operacao):
 
 
 def buscar_dxy_0855(dia_operacao):
+    # Definição do Alexandre Charral: no Investing.com ele pega a
+    # vela de 5 min que FECHA às 08:55 BRT e usa o fechamento exato
+    # dela, em % de variação vs fechamento anterior. No Yahoo essa
+    # vela é a iniciada às 08:50 BRT (timestamp = abertura da vela);
+    # o Close dela é o preço das 08:55. Nem a anterior (08:45,
+    # fecha 08:50) nem a seguinte (08:55, fecha 09:00) servem.
+    # Investing.com foi testado em 08/12/2026: página e API
+    # respondem 403 Cloudflare para acesso automatizado — não é
+    # fonte estável para coleta. Mantido Yahoo com trava de vela
+    # exata e retry no loop; o delay do Yahoo atrasa a publicação
+    # do dado, não muda o fechamento da vela.
     prev_close, prev_data = _dxy_fechamento_anterior(dia_operacao)
     if prev_close is None or prev_close <= 0:
         return None, None
     try:
         hist = yf.Ticker("DX-Y.NYB").history(period="5d", interval="5m")
         if hist is not None and not hist.empty:
+            # SOMENTE a vela iniciada às 08:50 BRT (fecha 08:55).
+            # Correção 08/12/2026: às 08:56 ela ainda não estava no
+            # Yahoo e a "mais próxima" pegou a de 08:45 (DXY +0,22
+            # em vez de +0,25 da planilha). Sem a vela exata, retorna
+            # None e o loop tenta de novo — nunca vela anterior nem
+            # a das 08:55 (que fecha 09:00).
             candidatos = []
             for i, r in hist.iterrows():
                 ib = i.astimezone(BRT)
-                if ib.date() == dia_operacao and dtime(8, 35) <= ib.time() <= dtime(8, 55):
+                if ib.date() == dia_operacao and ib.time() == dtime(8, 50):
                     candidatos.append((ib, float(r["Close"])))
-            # Só vela iniciada às 08:50 ou depois (fecha 08:55+).
-            # Correção 08/12/2026: às 08:56 a vela 08:50 ainda não
-            # estava no Yahoo e a "mais próxima" pegou a de 08:45
-            # (DXY +0,22 em vez de +0,25 da planilha). Sem vela
-            # 08:50+, retorna None e o loop tenta de novo.
-            candidatos = [c for c in candidatos if c[0].time() >= dtime(8, 50)]
             if candidatos:
-                ib, close = min(candidatos, key=lambda c: c[0])
+                ib, close = candidatos[0]
                 if close > 0:
                     var = round((close / prev_close - 1) * 100, 2)
                     fonte = (
-                        f"Yahoo 5m · vela {ib:%H:%M} BRT close={close:.3f} "
-                        f"· fech. {prev_data:%d/%m}={prev_close:.3f}"
+                        f"Yahoo DX-Y.NYB 5m · fechamento da vela que "
+                        f"fecha 08:55 BRT ({ib:%H:%M}–08:55) "
+                        f"close={close:.3f} · fech. anterior "
+                        f"{prev_data:%d/%m}={prev_close:.3f}"
                     )
                     print(f"[dxy] capturado {var} ({fonte})", flush=True)
                     return var, fonte
@@ -694,14 +801,8 @@ def coletar_base(dia_operacao):
     if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
         checks.append(f"Spot × PTAX: {abs(spot - ptax)} pts (PTAX é média até ~13h)")
 
-    mesa = fetch_mesa_futuro() or {}
-    extremos = None
-    if mesa.get("maximo") and mesa.get("minimo"):
-        extremos = {
-            "maximaAnterior": mesa["maximo"],
-            "minimaAnterior": mesa["minimo"],
-            "referencia": dia_referencia.strftime("%d/%m/%Y"),
-        }
+    # Extremos do MINI (WDO), congelados com a base das 20h.
+    extremos = buscar_extremos_mini(dia_referencia)
     return {
         "extremos": extremos,
         "operacao": dia_operacao.isoformat(),
@@ -718,6 +819,7 @@ def coletar_base(dia_operacao):
             "USDComercial": fonte_com,
             "PTAX": ptax,
             "TaxaDI": fonte_taxa,
+            "extremos": (extremos or {}).get("fonte"),
         },
         "checks": checks,
     }
@@ -791,6 +893,9 @@ def montar_params(store):
     }
 
 
+_EXTREMOS_TENTATIVA = [0.0]
+
+
 def atualizar_params_agendados():
     """Aplica a regra de horários e devolve os parâmetros para exibição.
 
@@ -829,19 +934,28 @@ def atualizar_params_agendados():
             }
             changed = True
 
+    # Extremos: preenche se faltarem e corrige base antiga gravada
+    # com extremos do DOL cheio (sem fonte do mini). A busca valida
+    # data/contrato, então não pega extremo parcial do pregão
+    # corrente; tentativa no máximo a cada 10 min.
     base_atual = store.get("base") or {}
-    if not base_atual.get("extremos") and (
-        alvo > agora.date() or agora.time() < dtime(9, 0)
-    ):
-        mesa = fetch_mesa_futuro() or {}
-        if mesa.get("maximo") and mesa.get("minimo"):
-            base_atual["extremos"] = {
-                "maximaAnterior": mesa["maximo"],
-                "minimaAnterior": mesa["minimo"],
-                "referencia": ultimo_dia_util(alvo).strftime("%d/%m/%Y"),
-            }
-            store["base"] = base_atual
-            changed = True
+    extremos_atuais = base_atual.get("extremos") or {}
+    if base_atual and "mini" not in (extremos_atuais.get("fonte") or ""):
+        if time.time() - _EXTREMOS_TENTATIVA[0] >= 600:
+            _EXTREMOS_TENTATIVA[0] = time.time()
+            referencia_iso = base_atual.get("referencia") or ""
+            try:
+                dia_ref = datetime.fromisoformat(referencia_iso).date()
+            except Exception:
+                dia_ref = ultimo_dia_util(alvo)
+            extremos_novos = buscar_extremos_mini(dia_ref)
+            if extremos_novos:
+                base_atual["extremos"] = extremos_novos
+                fontes = base_atual.get("sources") or {}
+                fontes["extremos"] = extremos_novos.get("fonte")
+                base_atual["sources"] = fontes
+                store["base"] = base_atual
+                changed = True
 
     dxy = store.get("dxy") or {}
     if (
