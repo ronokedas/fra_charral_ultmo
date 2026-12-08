@@ -1,2354 +1,2413 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Charral — Central de Operações (novo sistema)
-Página única: card de viés por confluências intermercado + parâmetros
-diários do indicador (lógica do busca_parametros.py v4) + agenda Tier A
-com alerta 15 minutos antes. Sem gráfico de velas.
-
-Score: -100 (vendido em dólar) .. +100 (comprado em dólar).
-Pesos e limiares são hipótese inicial a calibrar com o log em SQLite.
-"""
-import json
-import math
-import os
-import sqlite3
-import threading
-import time
-import warnings
-from datetime import date, datetime, time as dtime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from zoneinfo import ZoneInfo
-
-import holidays
-import base64
-import hmac
-
-import requests
-import yfinance as yf
-from dateutil.easter import easter
-
-warnings.filterwarnings("ignore")
-
-BRT = ZoneInfo("America/Sao_Paulo")
-UTC = timezone.utc
-DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
-try:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-except Exception:
-    DATA_DIR = Path(".")
-STATIC_DIR = Path(__file__).parent / "static"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-PORT = int(os.environ.get("PORT", "8000"))
-
-# ============================================================
-# SINAIS DE CONFLUÊNCIA  (peso, direção: +1 alta=compra dólar)
-# ============================================================
-SIGNALS = [
-    # grupo, nome, ticker, peso, direção, vol típica diária, tipo
-    ("Câmbio global", "DXY", "DX-Y.NYB", 20, +1, 0.35, "pct"),
-    ("Câmbio global", "USD/JPY", "JPY=X", 4, +1, 0.45, "pct"),
-    ("Câmbio global", "EUR/USD", "EURUSD=X", 4, -1, 0.40, "pct"),
-    ("Emergentes", "USD/MXN", "MXN=X", 14, +1, 0.55, "pct"),
-    ("Emergentes", "USD/ZAR", "ZAR=X", 5, +1, 0.70, "pct"),
-    ("Emergentes", "USD/CLP", "CLP=X", 4, +1, 0.65, "pct"),
-    ("Emergentes", "USD/COP", "COP=X", 4, +1, 0.65, "pct"),
-    ("Juros EUA", "Juros EUA 5 anos (ZF)", "ZF=F", 9, +1, 6.0, "futbp"),
-    ("Juros EUA", "Juros EUA 10 anos (ZN)", "ZN=F", 6, +1, 6.0, "futbp"),
-    ("Risco", "S&P Futuro", "ES=F", 4, -1, 0.85, "pct"),
-    ("Risco", "Nasdaq Futuro", "NQ=F", 3, -1, 1.05, "pct"),
-    ("Risco", "VIX", "^VIX", 5, +1, 6.0, "pct"),
-    ("Risco", "Euro Stoxx", "^STOXX50E", 1.5, -1, 0.95, "pct"),
-    ("Risco", "DAX", "^GDAXI", 1.5, -1, 0.95, "pct"),
-    ("Risco", "Hang Seng", "^HSI", 1, -1, 1.10, "pct"),
-    ("Risco", "EWZ (Brasil)", "EWZ", 1, -1, 1.60, "pct"),
-    ("Commodities", "Brent", "BZ=F", 4, -1, 1.80, "pct"),
-    ("Commodities", "Soja", "ZS=F", 2, -1, 1.00, "pct"),
-    ("Commodities", "Vale (proxy minério)", "VALE", 2, -1, 1.90, "pct"),
-]
-EUROPE_TICKERS = {"^STOXX50E", "^GDAXI"}
-ASIA_TICKERS = {"^HSI"}
-# Futuros de Treasury: preco sobe = juro cai. Duracao aprox. p/ converter
-# variacao de preco em bp de juro (ZF 5 anos, ZN 10 anos).
-FUT_DURATION = {"ZF=F": 4.5, "ZN=F": 8.0}
-
-
-def session_multiplier(ticker, now_brt):
-    """Decaimento por sessão: Europa zera no fechamento, Ásia até 11h."""
-    t = now_brt.time()
-    if ticker in EUROPE_TICKERS:
-        # fechamento europeu 12:30/13:30 BRT conforme horário de verão
-        if t >= dtime(13, 30):
-            return 0.0
-        if t >= dtime(12, 30):
-            return 0.4
-        return 1.0
-    if ticker in ASIA_TICKERS:
-        if t >= dtime(11, 0):
-            return 0.0
-        if t >= dtime(9, 0):
-            return 0.5
-        return 1.0
-    return 1.0
-
-
-# ============================================================
-# COLETA DE COTAÇÕES (Yahoo/yfinance, lote, cache em memória)
-# ============================================================
-def _series_stats(series):
-    """Retorna preço, variação do dia, variação 60min e timestamp."""
-    s = series.dropna()
-    if len(s) < 2:
-        return None
-    last_ts = s.index[-1]
-    last = float(s.iloc[-1])
-    last_day = last_ts.date()
-    prev = None
-    for ts, val in zip(reversed(s.index), reversed(s.values)):
-        if ts.date() < last_day:
-            prev = float(val)
-            break
-    if prev is None:
-        prev = float(s.iloc[0])
-    hour_ago = None
-    target = last_ts - timedelta(minutes=60)
-    for ts, val in zip(reversed(s.index), reversed(s.values)):
-        if ts <= target:
-            hour_ago = float(val)
-            break
-    return {
-        "price": last,
-        "prev": prev,
-        "hour_ago": hour_ago,
-        "ts": last_ts,
-    }
-
-
-def fetch_quotes():
-    tickers = [s[2] for s in SIGNALS]
-    out = {}
-    try:
-        data = yf.download(
-            tickers, period="5d", interval="5m",
-            group_by="ticker", threads=True, progress=False,
-            auto_adjust=False, timeout=15,
-        )
-    except Exception as e:
-        print(f"[quotes] erro download: {e}", flush=True)
-        return out
-    for ticker in tickers:
-        try:
-            if len(tickers) == 1:
-                closes = data["Close"]
-            else:
-                closes = data[ticker]["Close"]
-            stats = _series_stats(closes)
-            if stats:
-                out[ticker] = stats
-        except Exception as e:
-            print(f"[quotes] {ticker}: {e}", flush=True)
-    return out
-
-
-def compute_bias(quotes, now_brt, bcb_flag):
-    rows = []
-    total_weight = 0.0
-    weighted = 0.0
-    fresh_weight = 0.0
-    group_scores = {}
-    now_utc = datetime.now(UTC)
-    for group, name, ticker, weight, direction, vol, kind in SIGNALS:
-        q = quotes.get(ticker)
-        row = {
-            "group": group, "name": name, "ticker": ticker,
-            "weight": weight, "direction": direction, "kind": kind,
-            "price": None, "change": None, "change60": None,
-            "contribution": 0.0, "ageMin": None, "stale": True,
-            "active": False,
-        }
-        if q:
-            if kind == "futbp":
-                dur = FUT_DURATION.get(ticker, 6.0)
-                change = -(q["price"] / q["prev"] - 1) * 10000 / dur if q["prev"] else 0.0
-                change60 = (
-                    -(q["price"] / q["hour_ago"] - 1) * 10000 / dur
-                    if q["hour_ago"] else 0.0
-                )
-            elif kind == "bp":
-                change = (q["price"] - q["prev"]) * 100.0
-                change60 = (
-                    (q["price"] - q["hour_ago"]) * 100.0
-                    if q["hour_ago"] is not None else 0.0
-                )
-            else:
-                change = (q["price"] / q["prev"] - 1) * 100 if q["prev"] else 0.0
-                change60 = (
-                    (q["price"] / q["hour_ago"] - 1) * 100
-                    if q["hour_ago"] else 0.0
-                )
-            ts = q["ts"]
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=UTC)
-            age = max(0.0, (now_utc - ts.astimezone(UTC)).total_seconds() / 60)
-            mult = session_multiplier(ticker, now_brt)
-            if age > 180:
-                mult = 0.0  # dado velho (>3h) fora do score
-            combined = 0.6 * change + 0.4 * change60
-            z = combined / vol if vol else 0.0
-            s = math.tanh(z / 1.2)
-            eff_weight = weight * mult
-            contribution = eff_weight * direction * s
-            row.update({
-                "price": round(q["price"], 4),
-                "change": round(change, 2),
-                "change60": round(change60, 2),
-                "contribution": round(contribution, 2),
-                "ageMin": round(age),
-                "stale": age > 180,
-                "active": eff_weight > 0,
-                "effWeight": eff_weight,
-            })
-            if eff_weight > 0:
-                total_weight += eff_weight
-                weighted += contribution
-                if age <= 180:
-                    fresh_weight += eff_weight
-                g = group_scores.setdefault(group, [0.0, 0.0])
-                g[0] += contribution
-                g[1] += eff_weight
-        rows.append(row)
-
-    score = round(weighted / total_weight * 100) if total_weight else 0
-    score = max(-100, min(100, score))
-    # concordância: peso alinhado com o sinal do score
-    aligned = sum(
-        r["effWeight"] for r in rows
-        if r["active"] and score != 0
-        and (r["contribution"] > 0) == (score > 0)
-        and abs(r["contribution"]) > 0.05
-    )
-    concordance = round(aligned / total_weight * 100) if total_weight else 0
-    fresh_pct = round(fresh_weight / total_weight * 100) if total_weight else 0
-
-    if score >= 55:
-        label, level = "VIÉS COMPRADO FORTE", 2
-    elif score >= 25:
-        label, level = "VIÉS COMPRADO FRACO", 1
-    elif score <= -55:
-        label, level = "VIÉS VENDIDO FORTE", -2
-    elif score <= -25:
-        label, level = "VIÉS VENDIDO FRACO", -1
-    else:
-        label, level = "NEUTRO / MISTO", 0
-
-    mixed = False
-    if level != 0 and concordance < 60:
-        mixed = True
-        level = 1 if level == 2 else (-1 if level == -2 else 0)
-        label = {
-            1: "VIÉS COMPRADO FRACO — MISTO",
-            -1: "VIÉS VENDIDO FRACO — MISTO",
-            0: "NEUTRO / MISTO",
-        }[level]
-
-    active_rows = [r for r in rows if r["active"]]
-    favor = sorted(
-        [r for r in active_rows if (r["contribution"] > 0) == (score > 0)
-         and abs(r["contribution"]) > 0.3],
-        key=lambda r: -abs(r["contribution"]),
-    )[:3]
-    against = sorted(
-        [r for r in active_rows if (r["contribution"] > 0) != (score > 0)
-         and abs(r["contribution"]) > 0.3],
-        key=lambda r: -abs(r["contribution"]),
-    )[:2]
-
-    def reason(r):
-        if r["kind"] == "bp":
-            return f"{r['name']} {r['change']:+.0f} bp"
-        return f"{r['name']} {r['change']:+.2f}%"
-
-    groups = [
-        {"name": g, "score": round(v[0] / v[1] * 100) if v[1] else 0}
-        for g, v in group_scores.items()
-    ]
-
-    # Destaque Europa x USD/MXN: Europa em alta (risk-on) + USD/MXN em
-    # baixa (peso forte, emergentes comprados) = confluência vendedora
-    # no índice dólar; o inverso = confluência compradora. Sinais no
-    # mesmo sentido = divergência, sem confluência do par.
-    by_name = {r["name"]: r for r in rows}
-    europe_rows = [by_name[n] for n in ("Euro Stoxx", "DAX")
-                   if by_name.get(n) and by_name[n]["change"] is not None]
-    mxn_row = by_name.get("USD/MXN")
-    pair = None
-    if europe_rows and mxn_row and mxn_row["change"] is not None:
-        europe = sum(r["change"] for r in europe_rows) / len(europe_rows)
-        mxn = mxn_row["change"]
-        pair_score = round(math.tanh(
-            ((mxn / 0.55) - (europe / 0.95)) / 2 / 1.2
-        ) * 100)
-        europe_active = any(r["active"] for r in europe_rows)
-        if europe > 0.15 and mxn < -0.10:
-            state = "vendedora"
-            pair_label = ("CONFLUÊNCIA VENDEDORA FORTE" if pair_score <= -55
-                     else "CONFLUÊNCIA VENDEDORA")
-            explain = ("Europa em alta (apetite por risco) e USD/MXN em baixa "
-                       "(peso forte): os dois lados pressionam o índice dólar para baixo.")
-        elif europe < -0.15 and mxn > 0.10:
-            state = "compradora"
-            pair_label = ("CONFLUÊNCIA COMPRADORA FORTE" if pair_score >= 55
-                     else "CONFLUÊNCIA COMPRADORA")
-            explain = ("Europa em baixa (aversão a risco) e USD/MXN em alta "
-                       "(peso fraco): os dois lados pressionam o índice dólar para cima.")
-        elif (europe > 0.15 and mxn > 0.10) or (europe < -0.15 and mxn < -0.10):
-            state = "divergencia"
-            pair_label = "DIVERGÊNCIA — SEM CONFLUÊNCIA DO PAR"
-            explain = ("Europa e USD/MXN apontam para lados opostos do dólar: "
-                       "um confirma risk-on, o outro nega. Cautela, o par não decide.")
-        else:
-            state = "neutra"
-            pair_label = "PAR NEUTRO / FRACO"
-            explain = ("Movimentos pequenos demais em Europa e/ou USD/MXN "
-                       "para formar confluência do par agora.")
-        pair = {
-            "europeChange": round(europe, 2),
-            "mxnChange": round(mxn, 2),
-            "score": pair_score,
-            "state": state,
-            "label": pair_label,
-            "explain": explain,
-            "europeActive": europe_active,
-        }
-
-    return {
-        "score": score,
-        "label": label,
-        "level": level,
-        "mixed": mixed,
-        "concordance": concordance,
-        "freshPct": fresh_pct,
-        "favor": [reason(r) for r in favor],
-        "against": [reason(r) for r in against],
-        "groups": groups,
-        "pairEuropeMxn": pair,
-        "signals": rows,
-        "bcbFlag": bcb_flag,
-    }
-
-
-# ============================================================
-# PARÂMETROS DIÁRIOS (lógica do busca_parametros.py v4)
-# ============================================================
-SEM_PREGAO_B3_FIXOS = {(12, 31)}
-_CAL_CACHE = {}
-
-
-def _dias_fechados_b3(ano):
-    if ano not in _CAL_CACHE:
-        fechados = set(holidays.Brazil(years=ano).keys())
-        pascoa = easter(ano)
-        fechados |= {
-            pascoa - timedelta(days=48),
-            pascoa - timedelta(days=47),
-            pascoa - timedelta(days=2),
-            pascoa + timedelta(days=60),
-            date(ano, 1, 25),
-            date(ano, 7, 9),
-        }
-        fechados |= {date(ano, m, d) for (m, d) in SEM_PREGAO_B3_FIXOS}
-        _CAL_CACHE[ano] = fechados
-    return _CAL_CACHE[ano]
-
-
-def dia_util_b3(d):
-    return d.weekday() < 5 and d not in _dias_fechados_b3(d.year)
-
-
-def ultimo_dia_util(data=None):
-    d = (data or datetime.now(BRT).date()) - timedelta(days=1)
-    while not dia_util_b3(d):
-        d -= timedelta(days=1)
-    return d
-
-
-def proximo_dia_util(data=None):
-    d = data or datetime.now(BRT).date()
-    while not dia_util_b3(d):
-        d += timedelta(days=1)
-    return d
-
-
-def calcular_dias_di(data_operacao):
-    dia_base = ultimo_dia_util(data_operacao)
-    total = sum(
-        1 for i in range(1, 32)
-        if _valid_day(dia_base.year, dia_base.month, i)
-        and dia_util_b3(date(dia_base.year, dia_base.month, i))
-    )
-    passados = sum(
-        1 for i in range(1, dia_base.day + 1)
-        if dia_util_b3(date(dia_base.year, dia_base.month, i))
-    )
-    return max(total - 1 - passados, 0)
-
-
-def _valid_day(ano, mes, dia):
-    try:
-        date(ano, mes, dia)
-        return True
-    except ValueError:
-        return False
-
-
-def buscar_ptax(data):
-    data_str = data.strftime("%m-%d-%Y")
-    url = (
-        "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
-        f"CotacaoDolarDia(dataCotacao=@dataCotacao)?@dataCotacao='{data_str}'&$format=json"
-    )
-    try:
-        r = requests.get(url, timeout=15, headers=HEADERS)
-        r.raise_for_status()
-        dados = r.json().get("value", [])
-        if not dados:
-            return None
-        return round(dados[0]["cotacaoVenda"] * 1000)
-    except Exception:
-        return None
-
-
-def _yahoo_spot_close(dia_referencia):
-    try:
-        hist = yf.Ticker("BRL=X").history(period="10d", interval="1d", auto_adjust=False)
-        if hist is None or hist.empty:
-            return None, None
-        fechamento, data_usada = None, None
-        for idx, row in hist.iterrows():
-            d = idx.date()
-            if d == dia_referencia:
-                fechamento, data_usada = float(row["Close"]), d
-                break
-            if d < dia_referencia:
-                fechamento, data_usada = float(row["Close"]), d
-        if fechamento and fechamento > 0:
-            return round(fechamento * 1000), data_usada
-    except Exception:
-        pass
-    return None, None
-
-
-def buscar_comercial_fechamento(dia_referencia):
-    try:
-        r = requests.get(
-            "https://economia.awesomeapi.com.br/last/USD-BRL",
-            timeout=15, headers=HEADERS,
-        )
-        r.raise_for_status()
-        cot = r.json()["USDBRL"]
-        ts = datetime.fromtimestamp(int(cot["timestamp"]), BRT)
-        preco = float(cot["bid"])
-        if ts.date() == dia_referencia and ts.hour >= 17 and preco > 0:
-            return round(preco * 1000), f"AwesomeAPI · último negócio {ts:%d/%m/%Y %H:%M}"
-    except Exception:
-        pass
-    yf_pts, yf_data = _yahoo_spot_close(dia_referencia)
-    if yf_pts is not None:
-        aviso = "" if yf_data == dia_referencia else f" (candle de {yf_data:%d/%m})"
-        return yf_pts, f"Yahoo BRL=X · close diário{aviso}"
-    return None, None
-
-
-def buscar_taxa_di():
-    try:
-        url = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/ultimos/5?formato=json"
-        r = requests.get(url, timeout=15, headers=HEADERS)
-        r.raise_for_status()
-        dados = r.json()
-        if not dados:
-            return None, None
-        taxa_diaria = float(dados[-1]["valor"]) / 100
-        taxa_anual = ((1 + taxa_diaria) ** 252 - 1) * 100
-        return round(taxa_anual, 3), f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
-    except Exception:
-        return None, None
-
-
-_LETRAS_VENCIMENTO = "FGHJKMNQUVXZ"
-
-
-def _simbolo_wdo_vigente(dia_referencia):
-    ano, mes = dia_referencia.year, dia_referencia.month + 1
-    if mes > 12:
-        ano, mes = ano + 1, 1
-    return f"WDO{_LETRAS_VENCIMENTO[mes - 1]}{ano % 100:02d}"
-
-
-def buscar_dolar_futuro(dia_referencia):
-    """DOLAnterior = FECHAMENTO do pregao anterior (planilha do Rosano).
-    Correcao 08/12/2026: antes pegava ajuste_anterior da Mesa do Dolar
-    (5694 em 07/12 contra fechamento 5713). Ajuste nunca e fechamento.
-    Fonte: brapi, campo close do WDO vigente."""
-    simbolo = _simbolo_wdo_vigente(dia_referencia)
-    try:
-        r = requests.get(
-            "https://brapi.dev/api/v2/futures/historical",
-            params={"symbol": simbolo,
-                    "startDate": (dia_referencia - timedelta(days=10)).isoformat(),
-                    "endDate": dia_referencia.isoformat()},
-            timeout=20, headers=HEADERS)
-        r.raise_for_status()
-        historico = ((r.json().get("future") or {}).get("history")) or []
-        for item in historico:
-            item_data = datetime.fromtimestamp(item["date"], UTC).date()
-            if item_data == dia_referencia and item.get("close"):
-                valor = int(round(float(item["close"])))
-                fonte = f"brapi {simbolo} \u00b7 fechamento {dia_referencia:%d/%m}"
-                print(f"[dol] {valor} ({fonte})", flush=True)
-                return valor, fonte
-    except Exception as e:
-        print(f"[dol] erro brapi: {e}", flush=True)
-    try:
-        r = requests.get("https://mesadodolar.com.br/api/v1/futuro",
-                         timeout=15, headers=HEADERS)
-        r.raise_for_status()
-        mn = r.json()["dados"]["mais_negociado"]
-        if mn.get("preco"):
-            return (int(round(float(mn["preco"]) * 1000)),
-                    "Mesa do Dolar \u00b7 ultimo preco (fallback, conferir)")
-    except Exception:
-        pass
-    return None, None
-
-
-def _dxy_fechamento_anterior(dia_operacao):
-    hist = yf.Ticker("DX-Y.NYB").history(period="10d", interval="1d")
-    if hist is None or hist.empty:
-        return None, None
-    anteriores = [
-        (i, float(r["Close"])) for i, r in hist.iterrows()
-        if i.date() < dia_operacao
-    ]
-    if not anteriores:
-        return None, None
-    i, c = anteriores[-1]
-    return c, i.date()
-
-
-def buscar_dxy_0855(dia_operacao):
-    prev_close, prev_data = _dxy_fechamento_anterior(dia_operacao)
-    if prev_close is None or prev_close <= 0:
-        return None, None
-    try:
-        hist = yf.Ticker("DX-Y.NYB").history(period="5d", interval="5m")
-        if hist is not None and not hist.empty:
-            candidatos = []
-            for i, r in hist.iterrows():
-                ib = i.astimezone(BRT)
-                if ib.date() == dia_operacao and dtime(8, 35) <= ib.time() <= dtime(8, 55):
-                    candidatos.append((ib, float(r["Close"])))
-            candidatos = [c for c in candidatos if c[0].time() >= dtime(8, 50)]
-            if candidatos:
-                ib, close = min(candidatos, key=lambda c: c[0])
-                if close > 0:
-                    var = round((close / prev_close - 1) * 100, 2)
-                    fonte = (
-                        f"Yahoo 5m · vela {ib:%H:%M} BRT close={close:.3f} "
-                        f"· fech. {prev_data:%d/%m}={prev_close:.3f}"
-                    )
-                    print(f"[dxy] capturado {var} ({fonte})", flush=True)
-                    return var, fonte
-            print("[dxy] vela 08:50 ainda não disponível no Yahoo", flush=True)
-    except Exception as e:
-        print(f"[dxy] erro na coleta: {e}", flush=True)
-    return None, None
-
-
-def buscar_dxy_proxy():
-    try:
-        hist = yf.Ticker("DX-Y.NYB").history(period="7d", interval="1d")
-        if hist is None or len(hist) < 2:
-            return None, None
-        ultimo = float(hist["Close"].iloc[-1])
-        anterior = float(hist["Close"].iloc[-2])
-        var = round(((ultimo - anterior) / anterior) * 100, 2)
-        fonte = (
-            f"PROXY · variação diária {hist.index[-1].date():%d/%m} "
-            "(valor real só às 08:55 do dia de operação)"
-        )
-        return var, fonte
-    except Exception:
-        return None, None
-
-
-PARAMS_FILE = DATA_DIR / "params_frozen.json"
-
-
-def operacao_alvo(agora):
-    """Pregão que os parâmetros exibidos devem servir.
-
-    Regra do Rosano: a base é coletada às 20h de dia útil e serve o
-    próximo pregão; durante o pregão (antes das 20h) vale a base
-    coletada às 20h do dia útil anterior. Fim de semana/feriado já
-    aponta para o próximo pregão.
-    """
-    hoje = agora.date()
-    if dia_util_b3(hoje):
-        if agora.time() >= dtime(20, 0):
-            return proximo_dia_util(hoje + timedelta(days=1))
-        return hoje
-    return proximo_dia_util(hoje)
-
-
-def coletar_base(dia_operacao):
-    """Coleta os 4 parâmetros fixos (sem DXY) para o pregão alvo."""
-    dia_referencia = ultimo_dia_util(dia_operacao)
-    dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
-    taxa, fonte_taxa = buscar_taxa_di()
-    ptax = buscar_ptax(dia_referencia)
-    spot, fonte_spot = buscar_comercial_fechamento(dia_referencia)
-    yahoo_spot, _ = _yahoo_spot_close(dia_referencia)
-
-    if spot is not None:
-        comercial, fonte_com = spot, fonte_spot
-    elif ptax is not None:
-        comercial, fonte_com = ptax, "PTAX venda (BCB) · fallback (spot indisponível)"
-    else:
-        comercial, fonte_com = None, "indisponível — preencha manualmente"
-
-    dias_di = calcular_dias_di(dia_operacao)
-    checks = []
-    if comercial is not None and fonte_com.startswith("AwesomeAPI") and yahoo_spot is not None:
-        dif = abs(comercial - yahoo_spot)
-        selo = "confirmado por 2 fontes" if dif <= 5 else "DIVERGÊNCIA — confira"
-        checks.append(f"Spot {selo} (Δ {dif} pts)")
-    if dol is not None and comercial is not None:
-        dif = dol - comercial
-        if taxa is not None and dias_di > 0:
-            justo = comercial * ((1 + taxa / 100) ** (dias_di / 252))
-            carry = round(justo - comercial)
-            if dif < 0 and taxa > 3:
-                checks.append("ALERTA anti-inversão: DOL abaixo do comercial com DI alto")
-            else:
-                checks.append(f"Anti-inversão OK · DOL {dif:+d} pts vs spot (carry teórico {carry:+d})")
-        elif dif < 0:
-            checks.append("ALERTA: DOL abaixo do comercial — confira inversão")
-    if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
-        checks.append(f"Spot × PTAX: {abs(spot - ptax)} pts (PTAX é média até ~13h)")
-
-    mesa = fetch_mesa_futuro() or {}
-    extremos = None
-    if mesa.get("maximo") and mesa.get("minimo"):
-        extremos = {
-            "maximaAnterior": mesa["maximo"],
-            "minimaAnterior": mesa["minimo"],
-            "referencia": dia_referencia.strftime("%d/%m/%Y"),
-        }
-    return {
-        "extremos": extremos,
-        "operacao": dia_operacao.isoformat(),
-        "referencia": dia_referencia.isoformat(),
-        "coletadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
-        "values": {
-            "DOLAnterior": dol,
-            "TaxaDI": taxa,
-            "USDComercial": comercial,
-            "DiasDI": dias_di,
-        },
-        "sources": {
-            "DOLAnterior": fonte_dol,
-            "USDComercial": fonte_com,
-            "PTAX": ptax,
-            "TaxaDI": fonte_taxa,
-        },
-        "checks": checks,
-    }
-
-
-def _load_params_store():
-    try:
-        return json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def _save_params_store(store):
-    try:
-        PARAMS_FILE.write_text(
-            json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-    except Exception as e:
-        print(f"[params] erro ao salvar: {e}", flush=True)
-
-
-def montar_params(store):
-    base = store.get("base") or {}
-    dxy = store.get("dxy") or {}
-    anterior = store.get("dxyAnterior") or {}
-    values = base.get("values") or {}
-    dxy_ok = dxy.get("operacao") == base.get("operacao") and dxy.get("value") is not None
-    # Antes das 08:55 mostra o DXY do último pregão (referência, não é
-    # o valor do dia) com contagem regressiva no front.
-    dxy_display = dxy.get("value") if dxy_ok else anterior.get("value")
-    dxy_anterior_data = anterior.get("operacao") or ""
-    referencia = base.get("referencia") or ""
-    operacao = base.get("operacao") or ""
-    fmt_data = lambda iso: (
-        datetime.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "—"
-    )
-    fonte_com = (base.get("sources") or {}).get("USDComercial") or ""
-    return {
-        "diaReferencia": fmt_data(referencia),
-        "diaOperacao": fmt_data(operacao),
-        "atualizadoEm": base.get("coletadoEm") or "—",
-        "fixo": True,
-        "regra": "Base fixa coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT",
-        "dxyColetadoEm": dxy.get("coletadoEm") if dxy_ok else None,
-        "dxyFinal": dxy_ok,
-        "dxyAnteriorData": (
-            datetime.fromisoformat(dxy_anterior_data).strftime("%d/%m/%Y")
-            if dxy_anterior_data else None
-        ),
-        "operacaoIso": operacao,
-        "items": [
-            {"key": "DOLAnterior", "value": values.get("DOLAnterior"),
-             "unit": "pontos", "source": "Mesa do Dólar"},
-            {"key": "DXY0855", "value": dxy_display,
-             "unit": "%",
-             "source": ("Yahoo 5m · vela 08:50–08:55" if dxy_ok
-                        else "último pregão · novo fecha 08:55 BRT"),
-             "badge": "REAL 08:55" if dxy_ok else "ÚLTIMO DIA"},
-            {"key": "TaxaDI", "value": values.get("TaxaDI"),
-             "unit": "% a.a.", "source": "BCB SGS 12"},
-            {"key": "USDComercial", "value": values.get("USDComercial"),
-             "unit": "pontos", "source": fonte_com.split("·")[0].strip()},
-            {"key": "DiasDI", "value": values.get("DiasDI"),
-             "unit": "pregões", "source": "calendário B3"},
-        ],
-        "extremos": base.get("extremos"),
-        "sources": base.get("sources") or {},
-        "checks": base.get("checks") or [],
-    }
-
-
-def atualizar_params_agendados():
-    """Aplica a regra de horários e devolve os parâmetros para exibição.
-
-    - Base: só (re)coleta quando o pregão alvo muda — na prática às
-      20h de dia útil (ou na primeira subida/recuperação, uma vez).
-    - DXY0855: só coleta no dia da operação, a partir das 08:56 BRT
-      (vela de 5 min 08:50–08:55 fechada), e fica fixo o resto do dia.
-      Sem proxy mudando na tela.
-    """
-    agora = datetime.now(BRT)
-    alvo = operacao_alvo(agora)
-    store = _load_params_store()
-    changed = False
-
-    base = store.get("base") or {}
-    if base.get("operacao") != alvo.isoformat():
-        store["base"] = coletar_base(alvo)
-        old_dxy = store.get("dxy") or {}
-        if old_dxy.get("operacao") != alvo.isoformat():
-            if old_dxy.get("value") is not None:
-                # o DXY que era do pregão anterior vira referência
-                store["dxyAnterior"] = old_dxy
-            store["dxy"] = {}
-        changed = True
-
-    # Sem DXY anterior guardado (primeira subida): busca o 08:55 do
-    # último pregão uma única vez, só como referência na tela.
-    if not (store.get("dxyAnterior") or {}).get("value") is not None:
-        referencia = ultimo_dia_util(alvo)
-        valor, fonte = buscar_dxy_0855(referencia)
-        if valor is not None:
-            store["dxyAnterior"] = {
-                "operacao": referencia.isoformat(),
-                "value": valor,
-                "source": fonte,
-            }
-            changed = True
-
-    base_atual = store.get("base") or {}
-    if not base_atual.get("extremos") and (
-        alvo > agora.date() or agora.time() < dtime(9, 0)
-    ):
-        mesa = fetch_mesa_futuro() or {}
-        if mesa.get("maximo") and mesa.get("minimo"):
-            base_atual["extremos"] = {
-                "maximaAnterior": mesa["maximo"],
-                "minimaAnterior": mesa["minimo"],
-                "referencia": ultimo_dia_util(alvo).strftime("%d/%m/%Y"),
-            }
-            store["base"] = base_atual
-            changed = True
-
-    dxy = store.get("dxy") or {}
-    if (
-        alvo == agora.date()
-        and agora.time() >= dtime(8, 56)
-        and dxy.get("operacao") != alvo.isoformat()
-    ):
-        valor, fonte = buscar_dxy_0855(alvo)
-        if valor is not None:
-            store["dxy"] = {
-                "operacao": alvo.isoformat(),
-                "value": valor,
-                "source": fonte,
-                "coletadoEm": agora.strftime("%d/%m/%Y %H:%M BRT"),
-            }
-            changed = True
-
-    if changed:
-        _save_params_store(store)
-    return montar_params(store)
-
-
-
-# ============================================================
-# NÍVEIS DO INDICADOR (Charral Frajola — Profit Pro)
-# Fórmulas replicadas exatamente do arquivo do indicador:
-#   AberturaParidade = DOLAnterior * (1 + DXY0855/100)
-#   TaxaOver = ((TaxaDI+1)^(1/DiasUteisAno) - 1) * DiasDI
-#   PrecoJusto = USDComercial * (1 + TaxaOver/100)
-#   Maxima = AberturaParidade * (1 + TaxaOver/100) + AjusteF10
-#   Minima = AberturaParidade * (1 + TaxaOver/100) - AjusteF10
-# ============================================================
-DIAS_UTEIS_ANO = 253
-AJUSTE_F10 = 24
-
-
-def compute_levels(params):
-    if not params:
-        return None
-    values = {i["key"]: i["value"] for i in params.get("items", [])}
-    dol = values.get("DOLAnterior")
-    # Antes das 08:55 os níveis são provisórios, calculados com o DXY
-    # do último pregão (como na planilha do Rosano); às 08:55 fecham
-    # com o DXY0855 real do dia.
-    dxy = values.get("DXY0855")
-    provisorio = not params.get("dxyFinal")
-    taxa = values.get("TaxaDI")
-    comercial = values.get("USDComercial")
-    dias = values.get("DiasDI")
-    if dol is None or taxa is None or comercial is None or dias is None:
-        return None
-    taxa_over = ((taxa + 1) ** (1.0 / DIAS_UTEIS_ANO) - 1) * dias
-    preco_justo = comercial * (1 + taxa_over / 100)
-    abertura = maxima = minima = None
-    if dxy is not None:
-        abertura = dol * (1 + dxy / 100)
-        centro = abertura * (1 + taxa_over / 100)
-        maxima = centro + AJUSTE_F10
-        minima = centro - AJUSTE_F10
-    return {
-        "abertura": round(abertura, 1) if abertura is not None else None,
-        "precoJusto": round(preco_justo, 1),
-        "maxima": round(maxima, 1) if maxima is not None else None,
-        "minima": round(minima, 1) if minima is not None else None,
-        "taxaOver": round(taxa_over, 4),
-        "ajusteF10": AJUSTE_F10,
-        "diasUteisAno": DIAS_UTEIS_ANO,
-        "aguardandoDxy": dxy is None,
-        "provisorio": provisorio and dxy is not None,
-        "basis": round(dol - comercial),
-    }
-
-
-def fetch_spot():
-    try:
-        r = requests.get(
-            "https://economia.awesomeapi.com.br/last/USD-BRL",
-            timeout=10, headers=HEADERS,
-        )
-        r.raise_for_status()
-        cot = r.json()["USDBRL"]
-        return {
-            "bid": float(cot["bid"]),
-            "ask": float(cot["ask"]),
-            "timestamp": cot.get("create_date"),
-        }
-    except Exception as e:
-        print(f"[spot] AwesomeAPI indisponível ({e}); tentando Yahoo BRL=X", flush=True)
-    # Fallback: Yahoo BRL=X (a AwesomeAPI limita IPs de datacenter)
-    try:
-        hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
-        if hist is not None and not hist.empty:
-            last = hist.iloc[-1]
-            return {
-                "bid": float(last["Close"]),
-                "ask": float(last["Close"]),
-                "timestamp": hist.index[-1].strftime("%Y-%m-%d %H:%M:%S"),
-            }
-    except Exception as e:
-        print(f"[spot] Yahoo BRL=X falhou: {e}", flush=True)
-    return None
-
-
-def fetch_mesa_futuro():
-    try:
-        r = requests.get(
-            "https://mesadodolar.com.br/api/v1/futuro",
-            timeout=10, headers=HEADERS,
-        )
-        r.raise_for_status()
-        dados = r.json()["dados"]
-        mn = dados["mais_negociado"]
-        venc = (dados.get("vencimentos") or [{}])[0]
-        return {
-            "simbolo": mn.get("simbolo"),
-            "preco": round(float(mn["preco"]) * 1000) if mn.get("preco") else None,
-            "ultimoNegocioEm": venc.get("ultimo_negocio_em"),
-            "minimo": round(float(venc["minimo"]) * 1000, 1) if venc.get("minimo") else None,
-            "maximo": round(float(venc["maximo"]) * 1000, 1) if venc.get("maximo") else None,
-            "consultadoEm": mn.get("consultado_em"),
-            "atraso": "B3 público · 15 min de atraso",
-        }
-    except Exception as e:
-        print(f"[mesa] {e}", flush=True)
-        return None
-
-
-_BASIS_LIVE = [None]
-
-
-def calibrar_basis(mesa, basis_congelado):
-    """Basis real do dia: futuro B3 (atrasado 15 min) menos o spot
-    daquele mesmo horário, tirado do histórico de preço estimado.
-    Sem isso o preço estimado fica ~15 pts fora e gera toque falso."""
-    try:
-        if not mesa or not mesa.get("preco") or not mesa.get("ultimoNegocioEm"):
-            return _BASIS_LIVE[0]
-        ts = datetime.fromisoformat(
-            mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
-        if datetime.fromtimestamp(ts, BRT).date() != datetime.now(BRT).date():
-            return _BASIS_LIVE[0]
-        ini = datetime.fromtimestamp(ts - 300, UTC).isoformat()
-        fim = datetime.fromtimestamp(ts + 300, UTC).isoformat()
-        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
-        _ensure_price_log(conn)
-        # Spot PURO logado na hora: derivar o spot do preço estimado
-        # (row - basis congelado) era autorreferente — depois que o
-        # basis calibrado entrava nos logs, a conta devolvia o basis
-        # congelado de sexta (59) e o estimado ficava ~30 pts fora.
-        row = conn.execute(
-            "SELECT spot FROM price_log WHERE ts BETWEEN ? AND ? "
-            "AND spot IS NOT NULL "
-            "ORDER BY ABS(strftime('%s', ts) - ?) LIMIT 1",
-            (ini, fim, ts)).fetchone()
-        conn.close()
-        if not row:
-            return _BASIS_LIVE[0]
-        spot_entao = row[0]
-        basis = mesa["preco"] - spot_entao
-        if 0 <= basis <= 120:
-            _BASIS_LIVE[0] = round(basis, 1)
-    except Exception as e:
-        print(f"[basis] {e}", flush=True)
-    return _BASIS_LIVE[0]
-
-
-def price_loop():
-    mesa = None
-    cycle = 0
-    while True:
-        try:
-            cycle += 1
-            spot = fetch_spot()
-            if cycle % 4 == 1 or mesa is None:
-                fetched = fetch_mesa_futuro()
-                if fetched:
-                    mesa = fetched
-            with LOCK:
-                params = STATE.get("params")
-            levels = compute_levels(params)
-            estimado = None
-            basis_usado = levels["basis"] if levels else None
-            if spot and levels:
-                basis_live = calibrar_basis(mesa, levels["basis"])
-                if basis_live is not None:
-                    basis_usado = basis_live
-                estimado = round(spot["bid"] * 1000 + basis_usado)
-            # Trava de sanidade: com o futuro B3 (mesa, atraso ~15 min)
-            # fresco, o estimado não pode estar longe dele. Se estiver,
-            # o basis/spot está errado e alerta de toque vira ruído —
-            # suspende WhatsApp de toque/aproximação até recalibrar.
-            confiavel = True
-            divergencia_mesa = None
-            if estimado and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
-                try:
-                    mesa_ts = datetime.fromisoformat(
-                        mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
-                    if time.time() - mesa_ts <= 25 * 60:
-                        divergencia_mesa = round(estimado - mesa["preco"], 1)
-                        confiavel = abs(divergencia_mesa) <= 15
-                except Exception:
-                    pass
-            with LOCK:
-                bias_now = STATE.get("bias")
-                agenda_now = STATE.get("agenda")
-                STATE["levels"] = levels
-                STATE["price"] = {
-                    "spot": round(spot["bid"] * 1000, 1) if spot else None,
-                    "spotTimestamp": spot["timestamp"] if spot else None,
-                    "basis": basis_usado,
-                    "estimadoWdo": estimado,
-                    "confiavel": confiavel,
-                    "divergenciaMesa": divergencia_mesa,
-                    "mesa": mesa,
-                    "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
-                }
-            extremos = compute_extremos(params)
-            vtc = update_vtc(estimado)
-            items = all_levels(levels, extremos, vtc)
-            with LOCK:
-                STATE["extremos"] = extremos
-                STATE["vtc"] = vtc
-                STATE["levelsAll"] = items
-            if estimado and levels:
-                backfill_price_history(levels.get("basis") or 0)
-                log_price(estimado, round(spot["bid"] * 1000, 1) if spot else None)
-            evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
-            update_touch_outcomes(estimado)
-            maybe_preopen(params, levels, bias_now, agenda_now)
-        except Exception as e:
-            print(f"[price] {e}", flush=True)
-        time.sleep(15)
-
-
-
-
-
-# ============================================================
-# HISTÓRICO DE PREÇO ESTIMADO (gráfico ao vivo, 1 ponto/min)
-# ============================================================
-_LAST_PRICE_LOG = [0.0]
-_BACKFILL_DAY = [None]
-
-
-def _ensure_price_log(conn):
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS price_log "
-        "(ts TEXT, price REAL, spot REAL)"
-    )
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(price_log)")]
-    if "spot" not in cols:
-        conn.execute("ALTER TABLE price_log ADD COLUMN spot REAL")
-
-
-def log_price(price, spot_pts=None):
-    if not price or time.time() - _LAST_PRICE_LOG[0] < 14:
-        return
-    _LAST_PRICE_LOG[0] = time.time()
-    try:
-        conn = _db()
-        _ensure_price_log(conn)
-        conn.execute(
-            "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
-            (datetime.now(UTC).isoformat(), price, spot_pts),
-        )
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        print(f"[price-log] {e}", flush=True)
-
-
-def backfill_price_history(basis):
-    """Preenche o dia com velas M1 do spot Yahoo + basis (OHLC por minuto)."""
-    try:
-        conn = _db()
-        _ensure_price_log(conn)
-        today = datetime.now(BRT).date()
-        if _BACKFILL_DAY[0] == today:
-            conn.close()
-            return
-        _BACKFILL_DAY[0] = today
-        rows = conn.execute(
-            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 400"
-        ).fetchall()
-        today_rows = [
-            r for r in rows
-            if datetime.fromisoformat(r[0]).astimezone(BRT).date() == today
-        ]
-        session_rows = [
-            r for r in rows
-            if 8 <= datetime.fromisoformat(r[0]).astimezone(BRT).hour < 18
-        ]
-        if len(session_rows) >= 960:
-            conn.close()
-            return
-        hist = yf.Ticker("BRL=X").history(period="5d", interval="1m")
-        if hist is None or hist.empty:
-            conn.close()
-            return
-        if len(hist) < 20:
-            conn.close()
-            return
-        # substitui os pontos esparsos pela série M1 da última sessão
-        conn.execute("DELETE FROM price_log")
-        for ts, row in hist.tail(3000).iterrows():
-            dt = ts.to_pydatetime()
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=BRT)
-            if not (8 <= dt.astimezone(BRT).hour < 18):
-                continue
-            ohlc = [
-                (0, float(row["Open"])),
-                (15, float(row["High"])),
-                (30, float(row["Low"])),
-                (45, float(row["Close"])),
-            ]
-            for offset, value in ohlc:
-                point_dt = dt + timedelta(seconds=offset)
-                conn.execute(
-                    "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
-                    (point_dt.astimezone(UTC).isoformat(),
-                     round(value * 1000 + basis, 1),
-                     round(value * 1000, 1)),
-                )
-        conn.commit()
-        conn.close()
-        print("[price-log] backfill M1 do dia concluído", flush=True)
-    except Exception as e:
-        print(f"[price-log] backfill: {e}", flush=True)
-
-
-
-def price_history():
-    try:
-        conn = _db()
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
-        )
-        rows = conn.execute(
-            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 6000"
-        ).fetchall()
-        conn.close()
-        points = []
-        for ts, price in reversed(rows):
-            dt = datetime.fromisoformat(ts).astimezone(BRT)
-            points.append({
-                "time": dt.strftime("%H:%M"),
-                "date": dt.strftime("%d/%m"),
-                "epoch": int(dt.timestamp()),
-                "price": price,
-            })
-        return points
-    except Exception:
-        return []
-
-
-# ============================================================
-# EXTREMOS (dia anterior) + VTC (pós-PTAX) + CONFLUÊNCIA DE NÍVEIS
-# ============================================================
-VTC_FILE = DATA_DIR / "vtc.json"
-EXTREMO_DEFS = [
-    ("ext1Sup", "Extremo 1 superior", -7.0, "max"),
-    ("ext1Inf", "Extremo 1 inferior", 7.0, "min"),
-    ("ext2Sup", "Extremo 2 superior", 11.0, "max"),
-    ("ext2Inf", "Extremo 2 inferior", -11.0, "min"),
-    ("ext3Sup", "Extremo 3 superior", 14.5, "max"),
-    ("ext3Inf", "Extremo 3 inferior", -14.5, "min"),
-]
-VTC_DEFS = [
-    ("vtcResBaixa", "VTC resistência baixa"),
-    ("vtcResAlta", "VTC resistência alta"),
-    ("vtcSupBaixa", "VTC suporte baixa"),
-    ("vtcSupAlta", "VTC suporte alta"),
-]
-CONFLUENCE_RANGE = 7.0
-
-
-def compute_extremos(params):
-    raw = (params or {}).get("extremos") or {}
-    maxima = raw.get("maximaAnterior")
-    minima = raw.get("minimaAnterior")
-    if not maxima or not minima:
-        return None
-    levels = {}
-    for key, _name, offset, base in EXTREMO_DEFS:
-        levels[key] = round((maxima if base == "max" else minima) + offset, 1)
-    return {
-        "maximaAnterior": maxima,
-        "minimaAnterior": minima,
-        "referencia": raw.get("referencia"),
-        "levels": levels,
-    }
-
-
-def fetch_ptax_abertura(dia):
-    """Primeiro boletim PTAX do dia (abertura, ~10h) via BCB Olinda."""
-    try:
-        url = (
-            "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
-            "CotacaoMoedaDia(moeda=@moeda,dataCotacao=@dataCotacao)"
-            f"?@moeda='USD'&@dataCotacao='{dia.strftime('%m-%d-%Y')}'&$format=json"
-        )
-        r = requests.get(url, timeout=15, headers=HEADERS)
-        r.raise_for_status()
-        boletins = r.json().get("value") or []
-        for boletim in boletins:
-            if boletim.get("tipoBoletim") == "Abertura":
-                return {
-                    "ptax": round(float(boletim["cotacaoVenda"]) * 1000, 1),
-                    "hora": boletim.get("dataHoraCotacao"),
-                }
-    except Exception as e:
-        print(f"[ptax-abertura] {e}", flush=True)
-    return None
-
-
-def compute_vtc_levels(ptax, frp0, config):
-    stress = float(config.get("vtcStress") or 10)
-    delta_baixa = float(config.get("vtcDeltaBaixa") or 0.0045)
-    delta_alta = float(config.get("vtcDeltaAlta") or 0.005)
-    base = ptax + frp0
-    base_stress = base + stress
-    return {
-        "base": round(base, 1),
-        "levels": {
-            "vtcResBaixa": round(base * (1 + delta_baixa), 1),
-            "vtcResAlta": round(base_stress * (1 + delta_alta), 1),
-            "vtcSupBaixa": round(base * (1 - delta_baixa), 1),
-            "vtcSupAlta": round(base_stress * (1 - delta_alta), 1),
-        },
-    }
-
-
-def update_vtc(price_estimated):
-    """Fecha o VTC do dia a partir das 10:15 BRT e congela.
-
-    PTAX oficial do BCB; FRP0 manual (config) ou estimado como
-    preço WDO estimado − PTAX na foto das 10:15.
-    """
-    now = datetime.now(BRT)
-    today = now.date()
-    store = {}
-    try:
-        store = json.loads(VTC_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        store = {}
-    if store.get("date") == today.isoformat() and store.get("levels"):
-        config = load_config()
-        manual = config.get("vtcFrp0Manual")
-        if manual not in (None, "") and store.get("frp0Fonte") != "manual":
-            frp0 = float(manual)
-            computed = compute_vtc_levels(store["ptax"], frp0, config)
-            store.update({
-                "frp0": round(frp0, 1), "frp0Fonte": "manual",
-                "base": computed["base"], "levels": computed["levels"],
-            })
-            VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
-        return {**store, "status": "fechado"}
-    if not dia_util_b3(today):
-        return {"status": "sem-pregao"}
-    if now.time() < dtime(10, 15):
-        return {"status": "aguardando", "fechaEm": "10:15 BRT"}
-    ptax_info = fetch_ptax_abertura(today)
-    if not ptax_info:
-        return {"status": "aguardando-ptax"}
-    config = load_config()
-    manual = config.get("vtcFrp0Manual")
-    if manual not in (None, ""):
-        frp0, fonte = float(manual), "manual"
-    elif price_estimated:
-        frp0, fonte = price_estimated - ptax_info["ptax"], "estimado"
-    else:
-        return {"status": "aguardando-preco", "ptax": ptax_info["ptax"]}
-    computed = compute_vtc_levels(ptax_info["ptax"], frp0, config)
-    store = {
-        "date": today.isoformat(),
-        "ptax": ptax_info["ptax"],
-        "ptaxHora": ptax_info["hora"],
-        "frp0": round(frp0, 1),
-        "frp0Fonte": fonte,
-        "base": computed["base"],
-        "levels": computed["levels"],
-        "fechadoEm": now.strftime("%H:%M BRT"),
-    }
-    try:
-        VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
-    except Exception as e:
-        print(f"[vtc] {e}", flush=True)
-    return {**store, "status": "fechado"}
-
-
-def all_levels(paridade, extremos, vtc):
-    """Lista única de níveis com grupo, para confluência e alertas."""
-    items = []
-    if paridade:
-        for key, name in LEVEL_NAMES.items():
-            if paridade.get(key) is not None:
-                items.append({"key": key, "name": name, "group": "paridade",
-                              "value": paridade[key]})
-    if extremos:
-        for key, name, _off, _base in EXTREMO_DEFS:
-            items.append({"key": key, "name": name, "group": "extremos",
-                          "value": extremos["levels"][key]})
-    if vtc and vtc.get("levels"):
-        for key, name in VTC_DEFS:
-            items.append({"key": key, "name": name, "group": "vtc",
-                          "value": vtc["levels"][key]})
-    for item in items:
-        groups = {
-            other["group"] for other in items
-            if other["key"] != item["key"]
-            and abs(other["value"] - item["value"]) <= CONFLUENCE_RANGE
-        }
-        item["confluenceGroups"] = sorted(groups - {item["group"]})
-        item["confluence"] = len(groups | {item["group"]})
-    return items
-
-
-# ============================================================
-# CONFIGURAÇÕES + ALERTAS WHATSAPP + REGISTRO DE TOQUES
-# A URL da API fica só no servidor (env), nunca é exibida na tela.
-# ============================================================
-# Definida no .env do servidor (fora do Git). Sem ela, alertas WhatsApp ficam inativos.
-WHATSAPP_API_URL = os.environ.get("WHATSAPP_API_URL", "")
-CONFIG_FILE = DATA_DIR / "config.json"
-ALERT_SENT_FILE = DATA_DIR / "alert_sent.json"
-DEFAULT_CONFIG = {
-    "whatsappDestination": os.environ.get("WHATSAPP_DESTINATION", ""),
-    "whatsappApiUrl": "",
-    "whatsappEnabled": True,
-    "alertTouch": True,
-    "alertApproach": True,
-    "alertNews": True,
-    "alertPreOpen": True,
-    "approachDistance": 5,
-    "vtcStress": 10,
-    "vtcDeltaBaixa": 0.0045,
-    "vtcDeltaAlta": 0.005,
-    "vtcFrp0Manual": None,
-}
-LEVEL_NAMES = {
-    "maxima": "Máxima (MaxDol)",
-    "abertura": "Abertura (AberturaDol)",
-    "precoJusto": "Preço Justo",
-    "minima": "Mínima (MinDol)",
-    "ext1Sup": "Extremo 1 superior", "ext1Inf": "Extremo 1 inferior",
-    "ext2Sup": "Extremo 2 superior", "ext2Inf": "Extremo 2 inferior",
-    "ext3Sup": "Extremo 3 superior", "ext3Inf": "Extremo 3 inferior",
-    "vtcResBaixa": "VTC resistência baixa", "vtcResAlta": "VTC resistência alta",
-    "vtcSupBaixa": "VTC suporte baixa", "vtcSupAlta": "VTC suporte alta",
-}
-
-
-def load_config():
-    config = dict(DEFAULT_CONFIG)
-    try:
-        saved = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        for key in DEFAULT_CONFIG:
-            if key in saved:
-                config[key] = saved[key]
-    except Exception:
-        pass
-    return config
-
-
-def save_config(config):
-    try:
-        CONFIG_FILE.write_text(
-            json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-    except Exception as e:
-        print(f"[config] {e}", flush=True)
-
-
-def _alert_sent_load():
-    try:
-        return json.loads(ALERT_SENT_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-
-
-def _alert_sent_save(data):
-    try:
-        ALERT_SENT_FILE.write_text(
-            json.dumps(data, ensure_ascii=False), encoding="utf-8"
-        )
-    except Exception:
-        pass
-
-
-def send_whatsapp(text, kind):
-    """Envia alerta ao destino configurado. Retorna (ok, detalhe)."""
-    config = load_config()
-    toggle = {
-        "touch": "alertTouch",
-        "approach": "alertApproach",
-        "news": "alertNews",
-        "preopen": "alertPreOpen",
-        "test": None,
-    }.get(kind)
-    if not config.get("whatsappEnabled"):
-        return False, "WhatsApp desativado nas configurações"
-    if toggle and not config.get(toggle):
-        return False, f"alerta {kind} desativado"
-    api_url = str(config.get("whatsappApiUrl") or "").strip() or WHATSAPP_API_URL
-    if not api_url:
-        return False, "API de WhatsApp não configurada"
-    destination = str(config.get("whatsappDestination") or "").strip()
-    if not destination:
-        return False, "destino não configurado"
-    number = destination if "@" in destination else "".join(
-        ch for ch in destination if ch.isdigit()
-    )
-    try:
-        r = requests.post(
-            api_url,
-            json={"number": number, "message": text},
-            timeout=20, headers=HEADERS,
-        )
-        ok = r.status_code < 300
-        detail = f"HTTP {r.status_code}"
-        try:
-            body = r.json()
-            if isinstance(body, dict) and body.get("success") is False:
-                ok = False
-                detail = str(body.get("error") or detail)
-        except Exception:
-            pass
-    except Exception as e:
-        ok, detail = False, str(e)
-    with LOCK:
-        STATE["whatsappLast"] = {
-            "ok": ok, "kind": kind, "detail": detail,
-            "at": datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT"),
-        }
-    print(f"[whatsapp] {kind} ok={ok} {detail}", flush=True)
-    return ok, detail
-
-
-def _db():
-    conn = sqlite3.connect(DATA_DIR / "sischarral.db")
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS touches ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, level TEXT, "
-        "value REAL, price REAL, bias_score INTEGER, bias_label TEXT, "
-        "pair_state TEXT, provisional INTEGER, "
-        "out5 REAL, out15 REAL, out30 REAL)"
-    )
-    return conn
-
-
-def record_touch(level, value, price, bias, provisional):
-    try:
-        conn = _db()
-        conn.execute(
-            "INSERT INTO touches (ts, level, value, price, bias_score, "
-            "bias_label, pair_state, provisional) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                datetime.now(UTC).isoformat(), level, value, price,
-                (bias or {}).get("score"), (bias or {}).get("label"),
-                ((bias or {}).get("pairEuropeMxn") or {}).get("state"),
-                1 if provisional else 0,
-            ),
-        )
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        print(f"[touches] {e}", flush=True)
-
-
-def update_touch_outcomes(price):
-    if not price:
-        return
-    try:
-        conn = _db()
-        now = datetime.now(UTC)
-        rows = conn.execute(
-            "SELECT id, ts, price, out5, out15, out30 FROM touches "
-            "WHERE out30 IS NULL ORDER BY id DESC LIMIT 50"
-        ).fetchall()
-        for tid, ts, touch_price, out5, out15, out30 in rows:
-            elapsed = (now - datetime.fromisoformat(ts)).total_seconds() / 60
-            diff = round(price - touch_price, 1)
-            updates = {}
-            if out5 is None and elapsed >= 5:
-                updates["out5"] = diff
-            if out15 is None and elapsed >= 15:
-                updates["out15"] = diff
-            if out30 is None and elapsed >= 30:
-                updates["out30"] = diff
-            for col, val in updates.items():
-                conn.execute(
-                    f"UPDATE touches SET {col} = ? WHERE id = ?", (val, tid)
-                )
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        print(f"[touches-outcome] {e}", flush=True)
-
-
-def recent_touches():
-    try:
-        conn = _db()
-        rows = conn.execute(
-            "SELECT ts, level, value, price, bias_score, bias_label, "
-            "provisional, out5, out15, out30 FROM touches "
-            "ORDER BY id DESC LIMIT 20"
-        ).fetchall()
-        conn.close()
-        return [
-            {
-                "time": datetime.fromisoformat(r[0]).astimezone(BRT).strftime("%d/%m %H:%M"),
-                "level": r[1], "levelName": LEVEL_NAMES.get(r[1], r[1]),
-                "value": r[2], "price": r[3], "biasScore": r[4],
-                "biasLabel": r[5], "provisional": bool(r[6]),
-                "out5": r[7], "out15": r[8], "out30": r[9],
-            }
-            for r in rows
-        ]
-    except Exception:
-        return []
-
-
-def context_verdict(level, bias):
-    score = (bias or {}).get("score") or 0
-    if level == "maxima":
-        if score <= -25:
-            return "a favor da reversão (viés vendido)"
-        if score >= 25:
-            return "contra a reversão — cautela, risco de rompimento"
-    if level == "minima":
-        if score >= 25:
-            return "a favor da reversão (viés comprado)"
-        if score <= -25:
-            return "contra a reversão — cautela, risco de rompimento"
-    return "contexto neutro do viés"
-
-
-_SERVER_TOUCH = {}
-
-
-def evaluate_level_alerts(price, levels, bias, items=None, confiavel=True):
-    """Toque/aproximação no servidor: WhatsApp + registro, mesmo com
-    o navegador fechado. A voz continua no navegador."""
-    if not price or not levels:
-        return
-    if not confiavel:
-        # Preço estimado divergindo do futuro B3: sem alerta de
-        # toque/aproximação (alerta errado é pior que nenhum).
-        # Só atualiza a referência para não disparar na volta.
-        for st in _SERVER_TOUCH.values():
-            st["lastPrice"] = price
-        return
-    agora = datetime.now(BRT)
-    if (not dia_util_b3(agora.date()) or levels.get("provisorio")
-            or not (dtime(8, 55) <= agora.time() <= dtime(17, 30))):
-        return
-    config = load_config()
-    approach = max(1, int(config.get("approachDistance") or 5))
-    touch_messages = []
-    now = time.time()
-    if items is None:
-        items = [
-            {"key": k, "name": n, "group": "paridade",
-             "value": levels.get(k), "confluence": 1, "confluenceGroups": []}
-            for k, n in LEVEL_NAMES.items() if levels.get(k) is not None
-        ]
-    for item in items:
-        key, name, value = item["key"], item["name"], item["value"]
-        if value is None:
-            continue
-        # Política anti-ruído: paridade e extremos sempre alertam;
-        # VTC só com confluência de outro grupo a até 7 pontos.
-        alert_ok = item["group"] in ("paridade", "extremos") or (
-            item["group"] == "vtc" and item.get("confluence", 1) >= 2
-        )
-        st = _SERVER_TOUCH.setdefault(
-            key, {"armed": True, "approachArmed": True, "last": 0,
-                  "lastPrice": None, "initialized": False}
-        )
-        dist = abs(price - value)
-        if not st["initialized"]:
-            # primeira leitura após subir: só estabelece a base, sem
-            # disparar alerta pelo preço já estar no nível
-            st["initialized"] = True
-            st["armed"] = dist > 10
-            st["approachArmed"] = dist > approach + 5
-            st["lastPrice"] = price
-            continue
-        if dist > 15:
-            st["armed"] = True
-        if dist > approach + 5:
-            st["approachArmed"] = True
-        crossed = st["lastPrice"] is not None and (
-            (st["lastPrice"] < value <= price)
-            or (st["lastPrice"] > value >= price)
-        )
-        touching = dist <= 2 or crossed
-        verdict = context_verdict(key, bias)
-        if item.get("confluence", 1) >= 2:
-            verdict += (
-                f" · CONFLUÊNCIA com {', '.join(item['confluenceGroups'])}"
-            )
-        bias_txt = (
-            f"Viés {(bias or {}).get('label', '—')} "
-            f"({(bias or {}).get('score', 0):+d})"
-        )
-        prov = " (nível provisório)" if levels.get("provisorio") else ""
-        if touching and alert_ok and st["armed"] and now - st["last"] > 1800:
-            st["armed"] = False
-            st["approachArmed"] = False
-            st["last"] = now
-            record_touch(key, value, price, bias, levels.get("provisorio"))
-            touch_messages.append(f"📍 {name}: {value:.0f}")
-        # Aproximação NÃO alerta (decisão do Rosano 07/12): só toque.
-        st["lastPrice"] = price
-    if touch_messages:
-        send_whatsapp(
-            "🔔 *CHARRAL* — tocou marcação\n"
-            + "\n".join(touch_messages) + "\n"
-            f"Preço agora: ~{price:.0f} · {bias_txt}\n"
-            "👉 Só o toque. Entrada é pelo seu gatilho no Profit.",
-            "touch",
-        )
-
-
-def maybe_news_alert(agenda):
-    if not agenda or not agenda.get("alert"):
-        return
-    alert = agenda["alert"]
-    if alert["level"] not in ("ambar", "vermelho"):
-        return
-    ev = alert["event"]
-    key = f"news:{ev['title']}:{ev['timeUtc']}:{alert['level']}"
-    sent = _alert_sent_load()
-    if sent.get(key):
-        return
-    sent[key] = datetime.now(UTC).isoformat()
-    _alert_sent_save(sent)
-    when = "em 15 min" if alert["level"] == "ambar" else "em 5 min"
-    send_whatsapp(
-        f"⚠️ *CHARRAL* — notícia forte {when}\n"
-        f"{ev['title']} às {ev['timeBrt']} BRT\n"
-        "👉 Evite abrir ou aumentar posição agora.",
-        "news",
-    )
-
-
-def build_preopen_summary(params, levels, bias, agenda):
-    items = {i["key"]: i["value"] for i in (params or {}).get("items", [])}
-    next_ev = (agenda or {}).get("nextTierA") or {}
-    lines = [
-        f"🌅 *CHARRAL* — pregão {(params or {}).get('diaOperacao', '—')}",
-        f"Viés: {(bias or {}).get('label', '—')} ({(bias or {}).get('score', 0):+d}/100)",
-    ]
-    if levels:
-        lines.append(
-            f"📍 Máxima {levels.get('maxima'):.0f} · Preço Justo "
-            f"{levels.get('precoJusto'):.0f} · Mínima {levels.get('minima'):.0f}")
-    lines.append(
-        f"Parâmetros: DOL {items.get('DOLAnterior', '—')} · "
-        f"DXY {items.get('DXY0855', '—')}% · DI {items.get('TaxaDI', '—')} · "
-        f"Comercial {items.get('USDComercial', '—')} · Dias {items.get('DiasDI', '—')}")
-    if next_ev:
-        lines.append(
-            f"⚠️ Notícia forte: {next_ev.get('title')} "
-            f"{next_ev.get('timeBrt')} BRT")
-    return "\n".join(lines)
-
-
-def maybe_preopen(params, levels, bias, agenda):
-    now = datetime.now(BRT)
-    if not dia_util_b3(now.date()) or now.time() < dtime(8, 56):
-        return
-    if not params or not params.get("dxyFinal"):
-        return
-    key = f"preopen:{now.date().isoformat()}"
-    sent = _alert_sent_load()
-    if sent.get(key):
-        return
-    text = build_preopen_summary(params, levels, bias, agenda)
-    sent[key] = datetime.now(UTC).isoformat()
-    _alert_sent_save(sent)
-    with LOCK:
-        STATE["preOpen"] = {
-            "date": now.strftime("%d/%m/%Y"),
-            "at": now.strftime("%H:%M BRT"),
-            "text": text,
-        }
-    send_whatsapp(text, "preopen")
-
-
-def score_history():
-    try:
-        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
-        rows = conn.execute(
-            "SELECT ts, score FROM score_log ORDER BY ts DESC LIMIT 200"
-        ).fetchall()
-        conn.close()
-        today = datetime.now(BRT).date()
-        points = []
-        for ts, score in reversed(rows):
-            dt = datetime.fromisoformat(ts).astimezone(BRT)
-            if dt.date() == today:
-                points.append({"time": dt.strftime("%H:%M"), "score": score})
-        return points
-    except Exception:
-        return []
-
-
-# ============================================================
-# AGENDA ECONÔMICA (Tier A, alerta T-15)
-# ============================================================
-TIER_A_KEYWORDS = [
-    "fomc", "federal funds rate", "fed chair", "powell",
-    "non-farm", "nonfarm", "payroll", "unemployment rate",
-    "cpi", "consumer price", "pce", "ppi", "producer price",
-    "retail sales", "ism manufacturing", "ism services",
-    "advance gdp", "prelim gdp",
-    "copom", "ipca", "selic", "focus", "gdp", "pib",
-]
-CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-
-
-def fetch_calendar():
-    events = []
-    verified = False
-    try:
-        r = requests.get(CALENDAR_URL, timeout=20, headers=HEADERS)
-        r.raise_for_status()
-        raw = r.json()
-        verified = True
-        for ev in raw:
-            country = (ev.get("country") or "").upper()
-            if country not in ("USD", "BRL"):
-                continue
-            impact = (ev.get("impact") or "").strip()
-            title = ev.get("title") or ""
-            # deduplica divulgações simultâneas (ex.: FOMC decisão/ata/projeções,
-            # CPI m/m e y/y no mesmo horário viram um alerta só)
-            if any(s in title.lower() for s in (
-                "economic projections", "fomc statement", "y/y",
-            )):
-                continue
-            is_tier_a = impact.lower() == "high" and any(
-                k in title.lower() for k in TIER_A_KEYWORDS
-            )
-            if impact.lower() != "high" and not is_tier_a:
-                continue
-            try:
-                dt = datetime.fromisoformat(
-                    (ev.get("date") or "").replace("Z", "+00:00")
-                )
-            except Exception:
-                continue
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=UTC)
-            events.append({
-                "title": title,
-                "country": country,
-                "impact": "ALTO" if impact.lower() == "high" else impact.upper(),
-                "tierA": bool(is_tier_a),
-                "timeUtc": dt.astimezone(UTC).isoformat(),
-                "timeBrt": dt.astimezone(BRT).strftime("%d/%m %H:%M"),
-                "forecast": ev.get("forecast") or "—",
-                "previous": ev.get("previous") or "—",
-                "actual": ev.get("actual") or "Aguardando",
-            })
-    except Exception as e:
-        print(f"[calendar] erro: {e}", flush=True)
-    events.sort(key=lambda e: e["timeUtc"])
-    return events, verified
-
-
-# ============================================================
-# Backtest novembro/2026: parâmetros históricos de um pregão
-# Fontes públicas: brapi (WDOZ26 ajuste/máx/mín), Yahoo
-# (BRL=X fechamento e DXY 08:50) e BCB SGS 12 (TaxaDI).
-# ============================================================
-_BACKTEST_CACHE = {}
-
-
-def _yahoo_chart(symbol, inicio, fim, intervalo):
-    from urllib.parse import quote
-    url = (
-        f"https://query1.finance.yahoo.com/v8/finance/chart/"
-        f"{quote(symbol, safe='')}?period1={int(inicio.timestamp())}"
-        f"&period2={int(fim.timestamp())}&interval={intervalo}"
-        f"&includePrePost=false"
-    )
-    r = requests.get(url, timeout=20, headers=HEADERS)
-    r.raise_for_status()
-    result = (r.json().get("chart") or {}).get("result") or []
-    if not result:
-        return []
-    dados = result[0]
-    quote_dados = (dados.get("indicators") or {}).get("quote") or [{}]
-    closes = quote_dados[0].get("close") or []
-    return [
-        (datetime.fromtimestamp(ts, BRT), close)
-        for ts, close in zip(dados.get("timestamp") or [], closes)
-        if close is not None
-    ]
-
-
-def parametros_historicos_novembro(dia):
-    """Parâmetros do Charral para um pregão de novembro/2026."""
-    if dia in _BACKTEST_CACHE:
-        return _BACKTEST_CACHE[dia]
-    operacao = date(2026, 11, dia)
-    if not dia_util_b3(operacao):
-        return {"ok": False, "erro": f"{operacao:%d/%m/%Y} não é dia útil B3"}
-    referencia = ultimo_dia_util(operacao)
-    erros = []
-    fontes = {}
-
-    # WDOZ26: ajuste (DOLAnterior) e extremos do pregão anterior.
-    dol = maxima_ant = minima_ant = None
-    try:
-        r = requests.get(
-            "https://brapi.dev/api/v2/futures/historical",
-            params={
-                "symbol": "WDOZ26",
-                "startDate": (referencia - timedelta(days=10)).isoformat(),
-                "endDate": referencia.isoformat(),
-            },
-            timeout=20, headers=HEADERS,
-        )
-        r.raise_for_status()
-        historico = ((r.json().get("future") or {}).get("history")) or []
-        for item in historico:
-            item_data = datetime.fromtimestamp(item["date"], UTC).date()
-            if item_data == referencia and item.get("settlement"):
-                dol = round(float(item["settlement"]))
-                maxima_ant = float(item["high"]) if item.get("high") else None
-                minima_ant = float(item["low"]) if item.get("low") else None
-                fontes["DOLAnterior"] = "brapi WDOZ26 · preço de ajuste"
-                fontes["extremos"] = "brapi WDOZ26 · máxima/mínima"
-                break
-    except Exception as e:
-        erros.append(f"WDOZ26: {e}")
-    if dol is None:
-        erros.append("DOLAnterior não encontrado")
-    if maxima_ant is None or minima_ant is None:
-        erros.append("extremos do dia anterior não encontrados")
-
-    # USDComercial: fechamento diário BRL=X do pregão anterior.
-    # O timestamp diário do Yahoo cai às 21h BRT da véspera.
-    comercial = None
-    try:
-        serie = _yahoo_chart(
-            "BRL=X",
-            datetime.combine(referencia - timedelta(days=10), dtime(0), BRT),
-            datetime.combine(referencia + timedelta(days=2), dtime(0), BRT),
-            "1d",
-        )
-        for ts, close in serie:
-            if ts.date() + timedelta(days=1) == referencia:
-                comercial = round(close * 1000)
-                fontes["USDComercial"] = "Yahoo BRL=X · fechamento diário"
-    except Exception as e:
-        erros.append(f"BRL=X: {e}")
-    if comercial is None:
-        erros.append("USDComercial não encontrado")
-
-    # TaxaDI: CDI diário BCB SGS 12 até o pregão anterior.
-    taxa = None
-    try:
-        r = requests.get(
-            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados",
-            params={
-                "formato": "json",
-                "dataInicial": (referencia - timedelta(days=15)).strftime("%d/%m/%Y"),
-                "dataFinal": referencia.strftime("%d/%m/%Y"),
-            },
-            timeout=20, headers=HEADERS,
-        )
-        r.raise_for_status()
-        dados = r.json()
-        if dados:
-            diaria = float(dados[-1]["valor"]) / 100
-            taxa = round(((1 + diaria) ** 252 - 1) * 100, 3)
-            fontes["TaxaDI"] = f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
-    except Exception as e:
-        erros.append(f"TaxaDI: {e}")
-    if taxa is None:
-        erros.append("TaxaDI não encontrada")
-
-    # DXY0855: vela 5m 08:50–08:55 do dia vs fechamento anterior.
-    dxy = None
-    try:
-        diarios = _yahoo_chart(
-            "DX-Y.NYB",
-            datetime.combine(operacao - timedelta(days=10), dtime(0), BRT),
-            datetime.combine(operacao + timedelta(days=1), dtime(0), BRT),
-            "1d",
-        )
-        anteriores = [c for ts, c in diarios if ts.date() < operacao]
-        intraday = _yahoo_chart(
-            "DX-Y.NYB",
-            datetime.combine(operacao - timedelta(days=2), dtime(0), BRT),
-            datetime.combine(operacao, dtime(9, 30), BRT),
-            "5m",
-        )
-        limite = datetime.combine(operacao, dtime(8, 50), BRT)
-        disponiveis = [(ts, c) for ts, c in intraday if ts <= limite]
-        if anteriores and disponiveis:
-            ts_vela, close_vela = disponiveis[-1]
-            dxy = round((close_vela / anteriores[-1] - 1) * 100, 2)
-            fontes["DXY0855"] = (
-                "Yahoo DX-Y.NYB · vela 08:50–08:55 BRT"
-                if ts_vela == limite else
-                f"Yahoo DX-Y.NYB · último preço até 08:55 "
-                f"({ts_vela:%d/%m %H:%M} BRT, feriado EUA)"
-            )
-    except Exception as e:
-        erros.append(f"DXY: {e}")
-    if dxy is None:
-        erros.append("DXY0855 não encontrado")
-
-    # Dias úteis restantes no mês após o pregão (a fórmula geral
-    # zera no primeiro pregão do mês, cuja base é do mês anterior).
-    dias_di = sum(
-        1 for d in range(operacao.day + 1, 31)
-        if _valid_day(operacao.year, operacao.month, d)
-        and dia_util_b3(date(operacao.year, operacao.month, d))
-    )
-    parametros = {
-        "DOLAnterior": dol,
-        "DXY0855": dxy,
-        "TaxaDI": taxa,
-        "USDComercial": comercial,
-        "DiasDI": dias_di,
-    }
-    niveis = None
-    if all(v is not None for v in parametros.values()):
-        niveis = compute_levels({
-            "dxyFinal": True,
-            "items": [{"key": k, "value": v} for k, v in parametros.items()],
-        })
-    extremos = None
-    if maxima_ant is not None and minima_ant is not None:
-        extremos = {
-            "maximaAnterior": maxima_ant,
-            "minimaAnterior": minima_ant,
-            "niveis": {
-                "extremo1Superior": round(maxima_ant - 7.0, 1),
-                "extremo1Inferior": round(minima_ant + 7.0, 1),
-                "extremo2Superior": round(maxima_ant + 11.0, 1),
-                "extremo2Inferior": round(minima_ant - 11.0, 1),
-                "extremo3Superior": round(maxima_ant + 14.5, 1),
-                "extremo3Inferior": round(minima_ant - 14.5, 1),
-            },
-        }
-    resultado = {
-        "ok": not erros,
-        "servico": "Charral - parametros historicos novembro/2026",
-        "contrato": "WDOZ26",
-        "diaOperacao": operacao.strftime("%d/%m/%Y"),
-        "operacaoIso": operacao.isoformat(),
-        "dia": operacao.day, "mes": operacao.month, "ano": operacao.year,
-        "referencia": referencia.strftime("%d/%m/%Y"),
-        "parametros": parametros,
-        "extremos": extremos,
-        "niveis": niveis,
-        "fontes": fontes,
-        "erros": erros,
-    }
-    if resultado["ok"]:
-        _BACKTEST_CACHE[dia] = resultado
-    return resultado
-
-
-def agenda_state(events, verified, now_brt):
-    now_utc = datetime.now(UTC)
-    upcoming = []
-    for ev in events:
-        dt = datetime.fromisoformat(ev["timeUtc"])
-        minutes = (dt - now_utc).total_seconds() / 60
-        if minutes >= -45:
-            item = dict(ev)
-            item["minutesTo"] = round(minutes)
-            upcoming.append(item)
-    next_tier_a = next(
-        (e for e in upcoming if e["tierA"] and e["minutesTo"] >= -30), None
-    )
-    alert = None
-    if next_tier_a:
-        m = next_tier_a["minutesTo"]
-        if -30 <= m < 0:
-            alert = {"level": "pos", "event": next_tier_a,
-                     "text": "Janela de volatilidade — viés suspenso"}
-        elif m <= 5:
-            alert = {"level": "vermelho", "event": next_tier_a,
-                     "text": "Evento iminente — viés congelado"}
-        elif m <= 15:
-            alert = {"level": "ambar", "event": next_tier_a,
-                     "text": "Revisar stop, evitar abrir/aumentar posição"}
-    ptax_caution = (
-        now_brt.weekday() < 5
-        and dtime(10, 0) <= now_brt.time() <= dtime(13, 15)
-    )
-    return {
-        "verified": verified,
-        "events": upcoming[:10],
-        "nextTierA": next_tier_a,
-        "alert": alert,
-        "ptaxCaution": ptax_caution,
-    }
-
-
-# ============================================================
-# ESTADO GLOBAL + COLETORES
-# ============================================================
-STATE = {
-    "bias": None,
-    "params": None,
-    "agenda": None,
-    "levels": None,
-    "price": None,
-    "preOpen": None,
-    "extremos": None,
-    "vtc": None,
-    "levelsAll": [],
-    "whatsappLast": None,
-    "updatedAt": None,
-    "quotesError": None,
-}
-BCB_FLAG = {"active": False, "since": None}
-LOCK = threading.Lock()
-_last_score_log = 0.0
-
-
-def log_score(bias):
-    global _last_score_log
-    now = time.time()
-    if now - _last_score_log < 300 or bias is None:
-        return
-    _last_score_log = now
-    try:
-        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS score_log ("
-            "ts TEXT, score INTEGER, label TEXT, concordance INTEGER, fresh_pct INTEGER)"
-        )
-        conn.execute(
-            "INSERT INTO score_log VALUES (?, ?, ?, ?, ?)",
-            (datetime.now(UTC).isoformat(), bias["score"], bias["label"],
-             bias["concordance"], bias["freshPct"]),
-        )
-        conn.commit()
-        conn.close()
-    except Exception as e:
-        print(f"[db] {e}", flush=True)
-
-
-def collector_loop():
-    while True:
-        try:
-            now_brt = datetime.now(BRT)
-            quotes = fetch_quotes()
-            if quotes:
-                bias = compute_bias(quotes, now_brt, BCB_FLAG["active"])
-                log_score(bias)
-                with LOCK:
-                    STATE["bias"] = bias
-                    STATE["updatedAt"] = now_brt.strftime("%d/%m/%Y %H:%M:%S BRT")
-                    STATE["quotesError"] = None
-            else:
-                with LOCK:
-                    STATE["quotesError"] = "sem cotações no momento"
-        except Exception as e:
-            print(f"[collector] {e}", flush=True)
-            with LOCK:
-                STATE["quotesError"] = str(e)
-        time.sleep(25)
-
-
-def params_loop():
-    while True:
-        try:
-            params = atualizar_params_agendados()
-            with LOCK:
-                STATE["params"] = params
-        except Exception as e:
-            print(f"[params] {e}", flush=True)
-        time.sleep(30)
-
-
-def calendar_loop():
-    events, verified = [], False
-    last_fetch = 0.0
-    while True:
-        try:
-            if time.time() - last_fetch > 6 * 3600:
-                events, verified = fetch_calendar()
-                last_fetch = time.time()
-            agenda_now = agenda_state(events, verified, datetime.now(BRT))
-            with LOCK:
-                STATE["agenda"] = agenda_now
-            maybe_news_alert(agenda_now)
-        except Exception as e:
-            print(f"[calendar-loop] {e}", flush=True)
-        time.sleep(60)
-
-
-# ============================================================
-# SERVIDOR HTTP (stdlib)
-# ============================================================
-
-ADMIN_USER = os.environ.get("CHARRAL_ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("CHARRAL_ADMIN_PASSWORD", "")
-
-
-def _admin_authorized(handler):
-    """Painel é público; só a aba de configurações exige login admin."""
-    if not ADMIN_PASSWORD:
-        return False
-    header = handler.headers.get("Authorization", "")
-    if not header.startswith("Basic "):
-        return False
-    try:
-        decoded = base64.b64decode(header[6:]).decode("utf-8")
-        user, _, password = decoded.partition(":")
-    except Exception:
-        return False
-    return hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(
-        password, ADMIN_PASSWORD
-    )
-
-
-def _require_admin(handler):
-    if _admin_authorized(handler):
-        return True
-    body = json.dumps(
-        {"ok": False, "error": "Login de administrador necessário"}
-    ).encode("utf-8")
-    handler.send_response(401)
-    handler.send_header("Content-Type", "application/json; charset=utf-8")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
-    return False
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt, *args):
-        pass
-
-    def _json(self, obj, status=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            index = STATIC_DIR / "index.html"
-            if index.exists():
-                body = index.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                self._json({"error": "index.html ausente"}, 500)
-        elif self.path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js"):
-            name = self.path.lstrip("/")
-            file_path = STATIC_DIR / name
-            if file_path.exists():
-                body = file_path.read_bytes()
-                self.send_response(200)
-                self.send_header(
-                    "Content-Type",
-                    "application/manifest+json" if name.endswith(".json")
-                    else "application/javascript" if name.endswith(".js")
-                    else "image/svg+xml",
-                )
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                self._json({"error": "not found"}, 404)
-        elif self.path == "/health":
-            self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
-        elif self.path.startswith("/api/backtest-novembro"):
-            # Parâmetros históricos de novembro/2026 para o robô de
-            # replay (público, somente leitura, sem segredos).
-            from urllib.parse import parse_qs, urlparse
-            query = parse_qs(urlparse(self.path).query)
-            try:
-                dia_bt = int((query.get("dia") or ["0"])[0])
-                if not 1 <= dia_bt <= 30:
-                    raise ValueError
-            except ValueError:
-                self._json({"ok": False, "erro": "informe ?dia=1..30"}, 400)
-                return
-            resultado_bt = parametros_historicos_novembro(dia_bt)
-            self._json(resultado_bt, 200 if resultado_bt.get("ok") else 502)
-        elif self.path in ("/api/parametros.json", "/api/parametros"):
-            # API pública e somente leitura para o .bat compartilhável:
-            # só os parâmetros do indicador, sem viés, níveis, agenda,
-            # configurações ou qualquer segredo. Sem chave nem sessão.
-            with LOCK:
-                params = STATE.get("params") or {}
-                vtc = STATE.get("vtc") or {}
-            valores = {item.get("key"): item.get("value")
-                       for item in params.get("items") or []}
-            dxy_final = bool(params.get("dxyFinal"))
-            operacao_iso = params.get("operacaoIso") or ""
-            dia = mes = ano = None
-            try:
-                data_op = datetime.fromisoformat(operacao_iso).date()
-                dia, mes, ano = data_op.day, data_op.month, data_op.year
-            except Exception:
-                pass
-            config = load_config()
-            vtc_fechado = vtc.get("status") == "fechado"
-            vtc_params = None
-            if vtc_fechado:
-                vtc_params = {
-                    "VTC_Ptax": vtc.get("ptax"),
-                    "VTC_FRP0": vtc.get("frp0"),
-                    "VTC_Stress": config.get("vtcStress", 10),
-                    "VTC_DeltaBaixa": config.get("vtcDeltaBaixa", 0.0045),
-                    "VTC_DeltaAlta": config.get("vtcDeltaAlta", 0.005),
-                }
-            self._json({
-                "ok": True,
-                "servico": "Charral - parametros publicos do indicador",
-                "versao": 1,
-                "diaOperacao": params.get("diaOperacao"),
-                "operacaoIso": operacao_iso or None,
-                "dia": dia, "mes": mes, "ano": ano,
-                "atualizadoEm": params.get("atualizadoEm"),
-                "dxyFinal": dxy_final,
-                "dxyColetadoEm": params.get("dxyColetadoEm"),
-                "parametros": {
-                    "DOLAnterior": valores.get("DOLAnterior"),
-                    # Antes das 08:55 o DXY do dia ainda não existe:
-                    # vai nulo para nenhum cliente usar valor provisório.
-                    "DXY0855": valores.get("DXY0855") if dxy_final else None,
-                    "TaxaDI": valores.get("TaxaDI"),
-                    "USDComercial": valores.get("USDComercial"),
-                    "DiasDI": valores.get("DiasDI"),
-                },
-                "vtc": {
-                    "status": vtc.get("status") or "aguardando",
-                    "fechado": vtc_fechado,
-                    "fechaEm": vtc.get("fechaEm") or "10:15 BRT",
-                    "fechadoEm": vtc.get("fechadoEm"),
-                    "parametros": vtc_params,
-                },
-            })
-        elif self.path == "/api/config":
-            if not _require_admin(self):
-                return
-            config = load_config()
-            if not config.get("whatsappApiUrl"):
-                config["whatsappApiUrl"] = WHATSAPP_API_URL
-            self._json({"ok": True, "config": config})
-        elif self.path == "/api/state":
-            with LOCK:
-                snapshot = dict(STATE)
-            snapshot["bcbFlag"] = BCB_FLAG
-            snapshot["config"] = {
-                "approachDistance": load_config().get("approachDistance", 5)
-            }
-            snapshot["touches"] = recent_touches()
-            snapshot["scoreHistory"] = score_history()
-            snapshot["priceHistory"] = price_history()
-            snapshot["nowBrt"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
-            self._json(snapshot)
-        else:
-            self._json({"error": "not found"}, 404)
-
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b"{}"
-        try:
-            payload = json.loads(raw or b"{}")
-        except Exception:
-            payload = {}
-        if self.path == "/api/params/refresh":
-            # Parâmetros são fixos por regra: base às 20h de dia útil,
-            # DXY0855 às 08:55. Sem atualização manual fora de hora.
-            self._json({
-                "ok": False,
-                "error": "Parâmetros fixos: base às 20h de dia útil, DXY0855 às 08:55 BRT.",
-            }, 409)
-        elif self.path == "/api/config":
-            if not _require_admin(self):
-                return
-            config = load_config()
-            if "whatsappApiUrl" in payload:
-                api_url = str(payload.get("whatsappApiUrl") or "").strip()
-                if api_url and not api_url.startswith("https://"):
-                    self._json({"ok": False, "error": "A API precisa começar com https://"}, 400)
-                    return
-                config["whatsappApiUrl"] = api_url
-            destination = str(payload.get("whatsappDestination", "")).strip()
-            if destination:
-                digits = "".join(ch for ch in destination if ch.isdigit())
-                if len(digits) < 10:
-                    self._json({"ok": False, "error": "Destino inválido: informe número com DDI/DDD ou ID do grupo."}, 400)
-                    return
-                config["whatsappDestination"] = destination
-            for key in ("whatsappEnabled", "alertTouch", "alertApproach",
-                        "alertNews", "alertPreOpen"):
-                if key in payload:
-                    config[key] = bool(payload[key])
-            if "approachDistance" in payload:
-                try:
-                    config["approachDistance"] = max(
-                        1, min(50, int(payload["approachDistance"]))
-                    )
-                except Exception:
-                    pass
-            for key in ("vtcStress", "vtcDeltaBaixa", "vtcDeltaAlta"):
-                if key in payload:
-                    try:
-                        config[key] = float(payload[key])
-                    except Exception:
-                        pass
-            if "vtcFrp0Manual" in payload:
-                raw = payload.get("vtcFrp0Manual")
-                if raw in (None, ""):
-                    config["vtcFrp0Manual"] = None
-                else:
-                    try:
-                        config["vtcFrp0Manual"] = float(raw)
-                    except Exception:
-                        pass
-            save_config(config)
-            self._json({"ok": True, "config": config})
-        elif self.path == "/api/config/test-whatsapp":
-            if not _require_admin(self):
-                return
-            ok, detail = send_whatsapp(
-                "✅ CHARRAL conectado — alertas de toque, aproximação, "
-                "notícia 3 estrelas e pré-abertura serão enviados aqui.",
-                "test",
-            )
-            self._json({"ok": ok, "detail": detail}, 200 if ok else 502)
-        elif self.path == "/api/bcb-flag":
-            BCB_FLAG["active"] = bool(payload.get("active"))
-            BCB_FLAG["since"] = (
-                datetime.now(BRT).strftime("%H:%M BRT") if BCB_FLAG["active"] else None
-            )
-            self._json({"ok": True, "bcbFlag": BCB_FLAG})
-        else:
-            self._json({"error": "not found"}, 404)
-
-
-def main():
-    for target in (collector_loop, params_loop, calendar_loop, price_loop):
-        threading.Thread(target=target, daemon=True).start()
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"Charral rodando na porta {PORT}", flush=True)
-    server.serve_forever()
-
-
-if __name__ == "__main__":
-    main()
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Charral — Central de Operações (novo sistema)
+Página única: card de viés por confluências intermercado + parâmetros
+diários do indicador (lógica do busca_parametros.py v4) + agenda Tier A
+com alerta 15 minutos antes. Sem gráfico de velas.
+
+Score: -100 (vendido em dólar) .. +100 (comprado em dólar).
+Pesos e limiares são hipótese inicial a calibrar com o log em SQLite.
+"""
+import json
+import math
+import os
+import sqlite3
+import threading
+import time
+import warnings
+from datetime import date, datetime, time as dtime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import holidays
+import base64
+import hmac
+
+import requests
+import yfinance as yf
+from dateutil.easter import easter
+
+warnings.filterwarnings("ignore")
+
+BRT = ZoneInfo("America/Sao_Paulo")
+UTC = timezone.utc
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except Exception:
+    DATA_DIR = Path(".")
+STATIC_DIR = Path(__file__).parent / "static"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+PORT = int(os.environ.get("PORT", "8000"))
+
+# ============================================================
+# SINAIS DE CONFLUÊNCIA  (peso, direção: +1 alta=compra dólar)
+# ============================================================
+SIGNALS = [
+    # grupo, nome, ticker, peso, direção, vol típica diária, tipo
+    ("Câmbio global", "DXY", "DX-Y.NYB", 20, +1, 0.35, "pct"),
+    ("Câmbio global", "USD/JPY", "JPY=X", 4, +1, 0.45, "pct"),
+    ("Câmbio global", "EUR/USD", "EURUSD=X", 4, -1, 0.40, "pct"),
+    ("Emergentes", "USD/MXN", "MXN=X", 14, +1, 0.55, "pct"),
+    ("Emergentes", "USD/ZAR", "ZAR=X", 5, +1, 0.70, "pct"),
+    ("Emergentes", "USD/CLP", "CLP=X", 4, +1, 0.65, "pct"),
+    ("Emergentes", "USD/COP", "COP=X", 4, +1, 0.65, "pct"),
+    ("Juros EUA", "Juros EUA 5 anos (ZF)", "ZF=F", 9, +1, 6.0, "futbp"),
+    ("Juros EUA", "Juros EUA 10 anos (ZN)", "ZN=F", 6, +1, 6.0, "futbp"),
+    ("Risco", "S&P Futuro", "ES=F", 4, -1, 0.85, "pct"),
+    ("Risco", "Nasdaq Futuro", "NQ=F", 3, -1, 1.05, "pct"),
+    ("Risco", "VIX", "^VIX", 5, +1, 6.0, "pct"),
+    ("Risco", "Euro Stoxx", "^STOXX50E", 1.5, -1, 0.95, "pct"),
+    ("Risco", "DAX", "^GDAXI", 1.5, -1, 0.95, "pct"),
+    ("Risco", "Hang Seng", "^HSI", 1, -1, 1.10, "pct"),
+    ("Risco", "EWZ (Brasil)", "EWZ", 1, -1, 1.60, "pct"),
+    ("Commodities", "Brent", "BZ=F", 4, -1, 1.80, "pct"),
+    ("Commodities", "Soja", "ZS=F", 2, -1, 1.00, "pct"),
+    ("Commodities", "Vale (proxy minério)", "VALE", 2, -1, 1.90, "pct"),
+]
+EUROPE_TICKERS = {"^STOXX50E", "^GDAXI"}
+ASIA_TICKERS = {"^HSI"}
+# Futuros de Treasury: preco sobe = juro cai. Duracao aprox. p/ converter
+# variacao de preco em bp de juro (ZF 5 anos, ZN 10 anos).
+FUT_DURATION = {"ZF=F": 4.5, "ZN=F": 8.0}
+
+
+def session_multiplier(ticker, now_brt):
+    """Decaimento por sessão: Europa zera no fechamento, Ásia até 11h."""
+    t = now_brt.time()
+    if ticker in EUROPE_TICKERS:
+        # fechamento europeu 12:30/13:30 BRT conforme horário de verão
+        if t >= dtime(13, 30):
+            return 0.0
+        if t >= dtime(12, 30):
+            return 0.4
+        return 1.0
+    if ticker in ASIA_TICKERS:
+        if t >= dtime(11, 0):
+            return 0.0
+        if t >= dtime(9, 0):
+            return 0.5
+        return 1.0
+    return 1.0
+
+
+# ============================================================
+# COLETA DE COTAÇÕES (Yahoo/yfinance, lote, cache em memória)
+# ============================================================
+def _series_stats(series):
+    """Retorna preço, variação do dia, variação 60min e timestamp."""
+    s = series.dropna()
+    if len(s) < 2:
+        return None
+    last_ts = s.index[-1]
+    last = float(s.iloc[-1])
+    last_day = last_ts.date()
+    prev = None
+    for ts, val in zip(reversed(s.index), reversed(s.values)):
+        if ts.date() < last_day:
+            prev = float(val)
+            break
+    if prev is None:
+        prev = float(s.iloc[0])
+    hour_ago = None
+    target = last_ts - timedelta(minutes=60)
+    for ts, val in zip(reversed(s.index), reversed(s.values)):
+        if ts <= target:
+            hour_ago = float(val)
+            break
+    return {
+        "price": last,
+        "prev": prev,
+        "hour_ago": hour_ago,
+        "ts": last_ts,
+    }
+
+
+def fetch_quotes():
+    tickers = [s[2] for s in SIGNALS]
+    out = {}
+    try:
+        data = yf.download(
+            tickers, period="5d", interval="5m",
+            group_by="ticker", threads=True, progress=False,
+            auto_adjust=False, timeout=15,
+        )
+    except Exception as e:
+        print(f"[quotes] erro download: {e}", flush=True)
+        return out
+    for ticker in tickers:
+        try:
+            if len(tickers) == 1:
+                closes = data["Close"]
+            else:
+                closes = data[ticker]["Close"]
+            stats = _series_stats(closes)
+            if stats:
+                out[ticker] = stats
+        except Exception as e:
+            print(f"[quotes] {ticker}: {e}", flush=True)
+    return out
+
+
+def compute_bias(quotes, now_brt, bcb_flag):
+    rows = []
+    total_weight = 0.0
+    weighted = 0.0
+    fresh_weight = 0.0
+    group_scores = {}
+    now_utc = datetime.now(UTC)
+    for group, name, ticker, weight, direction, vol, kind in SIGNALS:
+        q = quotes.get(ticker)
+        row = {
+            "group": group, "name": name, "ticker": ticker,
+            "weight": weight, "direction": direction, "kind": kind,
+            "price": None, "change": None, "change60": None,
+            "contribution": 0.0, "ageMin": None, "stale": True,
+            "active": False,
+        }
+        if q:
+            if kind == "futbp":
+                dur = FUT_DURATION.get(ticker, 6.0)
+                change = -(q["price"] / q["prev"] - 1) * 10000 / dur if q["prev"] else 0.0
+                change60 = (
+                    -(q["price"] / q["hour_ago"] - 1) * 10000 / dur
+                    if q["hour_ago"] else 0.0
+                )
+            elif kind == "bp":
+                change = (q["price"] - q["prev"]) * 100.0
+                change60 = (
+                    (q["price"] - q["hour_ago"]) * 100.0
+                    if q["hour_ago"] is not None else 0.0
+                )
+            else:
+                change = (q["price"] / q["prev"] - 1) * 100 if q["prev"] else 0.0
+                change60 = (
+                    (q["price"] / q["hour_ago"] - 1) * 100
+                    if q["hour_ago"] else 0.0
+                )
+            ts = q["ts"]
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=UTC)
+            age = max(0.0, (now_utc - ts.astimezone(UTC)).total_seconds() / 60)
+            mult = session_multiplier(ticker, now_brt)
+            if age > 180:
+                mult = 0.0  # dado velho (>3h) fora do score
+            combined = 0.6 * change + 0.4 * change60
+            z = combined / vol if vol else 0.0
+            s = math.tanh(z / 1.2)
+            eff_weight = weight * mult
+            contribution = eff_weight * direction * s
+            row.update({
+                "price": round(q["price"], 4),
+                "change": round(change, 2),
+                "change60": round(change60, 2),
+                "contribution": round(contribution, 2),
+                "ageMin": round(age),
+                "stale": age > 180,
+                "active": eff_weight > 0,
+                "effWeight": eff_weight,
+            })
+            if eff_weight > 0:
+                total_weight += eff_weight
+                weighted += contribution
+                if age <= 180:
+                    fresh_weight += eff_weight
+                g = group_scores.setdefault(group, [0.0, 0.0])
+                g[0] += contribution
+                g[1] += eff_weight
+        rows.append(row)
+
+    score = round(weighted / total_weight * 100) if total_weight else 0
+    score = max(-100, min(100, score))
+    # concordância: peso alinhado com o sinal do score
+    aligned = sum(
+        r["effWeight"] for r in rows
+        if r["active"] and score != 0
+        and (r["contribution"] > 0) == (score > 0)
+        and abs(r["contribution"]) > 0.05
+    )
+    concordance = round(aligned / total_weight * 100) if total_weight else 0
+    fresh_pct = round(fresh_weight / total_weight * 100) if total_weight else 0
+
+    if score >= 55:
+        label, level = "VIÉS COMPRADO FORTE", 2
+    elif score >= 25:
+        label, level = "VIÉS COMPRADO FRACO", 1
+    elif score <= -55:
+        label, level = "VIÉS VENDIDO FORTE", -2
+    elif score <= -25:
+        label, level = "VIÉS VENDIDO FRACO", -1
+    else:
+        label, level = "NEUTRO / MISTO", 0
+
+    mixed = False
+    if level != 0 and concordance < 60:
+        mixed = True
+        level = 1 if level == 2 else (-1 if level == -2 else 0)
+        label = {
+            1: "VIÉS COMPRADO FRACO — MISTO",
+            -1: "VIÉS VENDIDO FRACO — MISTO",
+            0: "NEUTRO / MISTO",
+        }[level]
+
+    active_rows = [r for r in rows if r["active"]]
+    favor = sorted(
+        [r for r in active_rows if (r["contribution"] > 0) == (score > 0)
+         and abs(r["contribution"]) > 0.3],
+        key=lambda r: -abs(r["contribution"]),
+    )[:3]
+    against = sorted(
+        [r for r in active_rows if (r["contribution"] > 0) != (score > 0)
+         and abs(r["contribution"]) > 0.3],
+        key=lambda r: -abs(r["contribution"]),
+    )[:2]
+
+    def reason(r):
+        if r["kind"] == "bp":
+            return f"{r['name']} {r['change']:+.0f} bp"
+        return f"{r['name']} {r['change']:+.2f}%"
+
+    groups = [
+        {"name": g, "score": round(v[0] / v[1] * 100) if v[1] else 0}
+        for g, v in group_scores.items()
+    ]
+
+    # Destaque Europa x USD/MXN: Europa em alta (risk-on) + USD/MXN em
+    # baixa (peso forte, emergentes comprados) = confluência vendedora
+    # no índice dólar; o inverso = confluência compradora. Sinais no
+    # mesmo sentido = divergência, sem confluência do par.
+    by_name = {r["name"]: r for r in rows}
+    europe_rows = [by_name[n] for n in ("Euro Stoxx", "DAX")
+                   if by_name.get(n) and by_name[n]["change"] is not None]
+    mxn_row = by_name.get("USD/MXN")
+    pair = None
+    if europe_rows and mxn_row and mxn_row["change"] is not None:
+        europe = sum(r["change"] for r in europe_rows) / len(europe_rows)
+        mxn = mxn_row["change"]
+        pair_score = round(math.tanh(
+            ((mxn / 0.55) - (europe / 0.95)) / 2 / 1.2
+        ) * 100)
+        europe_active = any(r["active"] for r in europe_rows)
+        if europe > 0.15 and mxn < -0.10:
+            state = "vendedora"
+            pair_label = ("CONFLUÊNCIA VENDEDORA FORTE" if pair_score <= -55
+                     else "CONFLUÊNCIA VENDEDORA")
+            explain = ("Europa em alta (apetite por risco) e USD/MXN em baixa "
+                       "(peso forte): os dois lados pressionam o índice dólar para baixo.")
+        elif europe < -0.15 and mxn > 0.10:
+            state = "compradora"
+            pair_label = ("CONFLUÊNCIA COMPRADORA FORTE" if pair_score >= 55
+                     else "CONFLUÊNCIA COMPRADORA")
+            explain = ("Europa em baixa (aversão a risco) e USD/MXN em alta "
+                       "(peso fraco): os dois lados pressionam o índice dólar para cima.")
+        elif (europe > 0.15 and mxn > 0.10) or (europe < -0.15 and mxn < -0.10):
+            state = "divergencia"
+            pair_label = "DIVERGÊNCIA — SEM CONFLUÊNCIA DO PAR"
+            explain = ("Europa e USD/MXN apontam para lados opostos do dólar: "
+                       "um confirma risk-on, o outro nega. Cautela, o par não decide.")
+        else:
+            state = "neutra"
+            pair_label = "PAR NEUTRO / FRACO"
+            explain = ("Movimentos pequenos demais em Europa e/ou USD/MXN "
+                       "para formar confluência do par agora.")
+        pair = {
+            "europeChange": round(europe, 2),
+            "mxnChange": round(mxn, 2),
+            "score": pair_score,
+            "state": state,
+            "label": pair_label,
+            "explain": explain,
+            "europeActive": europe_active,
+        }
+
+    return {
+        "score": score,
+        "label": label,
+        "level": level,
+        "mixed": mixed,
+        "concordance": concordance,
+        "freshPct": fresh_pct,
+        "favor": [reason(r) for r in favor],
+        "against": [reason(r) for r in against],
+        "groups": groups,
+        "pairEuropeMxn": pair,
+        "signals": rows,
+        "bcbFlag": bcb_flag,
+    }
+
+
+# ============================================================
+# PARÂMETROS DIÁRIOS (lógica do busca_parametros.py v4)
+# ============================================================
+SEM_PREGAO_B3_FIXOS = {(12, 31)}
+_CAL_CACHE = {}
+
+
+def _dias_fechados_b3(ano):
+    if ano not in _CAL_CACHE:
+        fechados = set(holidays.Brazil(years=ano).keys())
+        pascoa = easter(ano)
+        fechados |= {
+            pascoa - timedelta(days=48),
+            pascoa - timedelta(days=47),
+            pascoa - timedelta(days=2),
+            pascoa + timedelta(days=60),
+            date(ano, 1, 25),
+            date(ano, 7, 9),
+        }
+        fechados |= {date(ano, m, d) for (m, d) in SEM_PREGAO_B3_FIXOS}
+        _CAL_CACHE[ano] = fechados
+    return _CAL_CACHE[ano]
+
+
+def dia_util_b3(d):
+    return d.weekday() < 5 and d not in _dias_fechados_b3(d.year)
+
+
+def ultimo_dia_util(data=None):
+    d = (data or datetime.now(BRT).date()) - timedelta(days=1)
+    while not dia_util_b3(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def proximo_dia_util(data=None):
+    d = data or datetime.now(BRT).date()
+    while not dia_util_b3(d):
+        d += timedelta(days=1)
+    return d
+
+
+def calcular_dias_di(data_operacao):
+    dia_base = ultimo_dia_util(data_operacao)
+    total = sum(
+        1 for i in range(1, 32)
+        if _valid_day(dia_base.year, dia_base.month, i)
+        and dia_util_b3(date(dia_base.year, dia_base.month, i))
+    )
+    passados = sum(
+        1 for i in range(1, dia_base.day + 1)
+        if dia_util_b3(date(dia_base.year, dia_base.month, i))
+    )
+    return max(total - 1 - passados, 0)
+
+
+def _valid_day(ano, mes, dia):
+    try:
+        date(ano, mes, dia)
+        return True
+    except ValueError:
+        return False
+
+
+def buscar_ptax(data):
+    data_str = data.strftime("%m-%d-%Y")
+    url = (
+        "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+        f"CotacaoDolarDia(dataCotacao=@dataCotacao)?@dataCotacao='{data_str}'&$format=json"
+    )
+    try:
+        r = requests.get(url, timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        dados = r.json().get("value", [])
+        if not dados:
+            return None
+        return round(dados[0]["cotacaoVenda"] * 1000)
+    except Exception:
+        return None
+
+
+def _yahoo_spot_close(dia_referencia):
+    try:
+        hist = yf.Ticker("BRL=X").history(period="10d", interval="1d", auto_adjust=False)
+        if hist is None or hist.empty:
+            return None, None
+        fechamento, data_usada = None, None
+        for idx, row in hist.iterrows():
+            d = idx.date()
+            if d == dia_referencia:
+                fechamento, data_usada = float(row["Close"]), d
+                break
+            if d < dia_referencia:
+                fechamento, data_usada = float(row["Close"]), d
+        if fechamento and fechamento > 0:
+            return round(fechamento * 1000), data_usada
+    except Exception:
+        pass
+    return None, None
+
+
+def buscar_comercial_fechamento(dia_referencia):
+    try:
+        r = requests.get(
+            "https://economia.awesomeapi.com.br/last/USD-BRL",
+            timeout=15, headers=HEADERS,
+        )
+        r.raise_for_status()
+        cot = r.json()["USDBRL"]
+        ts = datetime.fromtimestamp(int(cot["timestamp"]), BRT)
+        preco = float(cot["bid"])
+        if ts.date() == dia_referencia and ts.hour >= 17 and preco > 0:
+            return round(preco * 1000), f"AwesomeAPI · último negócio {ts:%d/%m/%Y %H:%M}"
+    except Exception:
+        pass
+    yf_pts, yf_data = _yahoo_spot_close(dia_referencia)
+    if yf_pts is not None:
+        aviso = "" if yf_data == dia_referencia else f" (candle de {yf_data:%d/%m})"
+        return yf_pts, f"Yahoo BRL=X · close diário{aviso}"
+    return None, None
+
+
+def buscar_taxa_di():
+    try:
+        url = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/ultimos/5?formato=json"
+        r = requests.get(url, timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        dados = r.json()
+        if not dados:
+            return None, None
+        taxa_diaria = float(dados[-1]["valor"]) / 100
+        taxa_anual = ((1 + taxa_diaria) ** 252 - 1) * 100
+        return round(taxa_anual, 3), f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
+    except Exception:
+        return None, None
+
+
+_LETRAS_VENCIMENTO = "FGHJKMNQUVXZ"  # jan..dez (padrão B3)
+
+
+def _simbolo_wdo_vigente(dia_referencia):
+    """Contrato WDO mais negociado: vencimento do mês seguinte."""
+    ano, mes = dia_referencia.year, dia_referencia.month + 1
+    if mes > 12:
+        ano, mes = ano + 1, 1
+    return f"WDO{_LETRAS_VENCIMENTO[mes - 1]}{ano % 100:02d}"
+
+
+def _simbolo_dol_vigente(dia_referencia):
+    """Contrato DOL (cheio) mais negociado: vencimento do mês seguinte."""
+    ano, mes = dia_referencia.year, dia_referencia.month + 1
+    if mes > 12:
+        ano, mes = ano + 1, 1
+    return f"DOL{_LETRAS_VENCIMENTO[mes - 1]}{ano % 100:02d}"
+
+
+def buscar_dolar_futuro(dia_referencia):
+    """DOLAnterior = FECHAMENTO do DOL cheio no pregão anterior.
+
+    Correção 08/12/2026: antes pegava `ajuste_anterior` da Mesa do
+    Dólar (preço de ajuste B3, média ponderada da janela de ajuste),
+    que em 07/12 foi 5694 contra fechamento 5713 da planilha/Profit
+    — 19 pts de erro deslocando todos os níveis. Ajuste nunca é
+    fechamento.
+
+    Fonte primária (sem depender do Profit): Mesa do Dólar, campo
+    `ultimo` do DOL vigente — último negócio da consulta pública B3
+    (atraso 15 min). Na coleta das 20h o pregão já fechou, então
+    `ultimo` é o fechamento do dólar cheio. Só aceita se o último
+    negócio for do dia de referência, após 17h BRT (fim do pregão
+    regular; DOL negocia até 18:30) — senão é preço velho/parcial.
+    Fallback: brapi, `close` do WDO vigente (mini; em 07/12 deu
+    5710,5 contra 5713 do cheio — resíduo típico de poucos pontos).
+    brapi sem token só libera WDO; DOL exige chave.
+    """
+    simbolo_dol = _simbolo_dol_vigente(dia_referencia)
+    try:
+        r = requests.get(
+            "https://mesadodolar.com.br/api/v1/futuro",
+            timeout=15, headers=HEADERS,
+        )
+        r.raise_for_status()
+        for venc in r.json()["dados"].get("vencimentos") or []:
+            if venc.get("simbolo") != simbolo_dol or not venc.get("ultimo"):
+                continue
+            quando = datetime.fromisoformat(
+                venc["ultimo_negocio_em"].replace("Z", "+00:00")
+            ).astimezone(BRT)
+            if quando.date() == dia_referencia and quando.hour >= 17:
+                valor = int(round(float(venc["ultimo"]) * 1000))
+                fonte = (f"Mesa do Dólar {simbolo_dol} · fechamento "
+                         f"{dia_referencia:%d/%m} (último negócio "
+                         f"{quando:%H:%M} BRT)")
+                print(f"[dol] {valor} ({fonte})", flush=True)
+                return valor, fonte
+            print(f"[dol] Mesa {simbolo_dol} ultimo de {quando} "
+                  f"não é fechamento de {dia_referencia}", flush=True)
+    except Exception as e:
+        print(f"[dol] erro Mesa: {e}", flush=True)
+    simbolo = _simbolo_wdo_vigente(dia_referencia)
+    try:
+        r = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={
+                "symbol": simbolo,
+                "startDate": (dia_referencia - timedelta(days=10)).isoformat(),
+                "endDate": dia_referencia.isoformat(),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        historico = ((r.json().get("future") or {}).get("history")) or []
+        for item in historico:
+            item_data = datetime.fromtimestamp(item["date"], UTC).date()
+            if item_data == dia_referencia and item.get("close"):
+                valor = int(round(float(item["close"])))
+                fonte = (f"brapi {simbolo} · fechamento mini "
+                         f"{dia_referencia:%d/%m} (fallback, conferir)")
+                print(f"[dol] {valor} ({fonte})", flush=True)
+                return valor, fonte
+        print(f"[dol] fechamento {simbolo} de {dia_referencia} não encontrado",
+              flush=True)
+    except Exception as e:
+        print(f"[dol] erro brapi: {e}", flush=True)
+    return None, None
+
+
+def _dxy_fechamento_anterior(dia_operacao):
+    hist = yf.Ticker("DX-Y.NYB").history(period="10d", interval="1d")
+    if hist is None or hist.empty:
+        return None, None
+    anteriores = [
+        (i, float(r["Close"])) for i, r in hist.iterrows()
+        if i.date() < dia_operacao
+    ]
+    if not anteriores:
+        return None, None
+    i, c = anteriores[-1]
+    return c, i.date()
+
+
+def buscar_dxy_0855(dia_operacao):
+    prev_close, prev_data = _dxy_fechamento_anterior(dia_operacao)
+    if prev_close is None or prev_close <= 0:
+        return None, None
+    try:
+        hist = yf.Ticker("DX-Y.NYB").history(period="5d", interval="5m")
+        if hist is not None and not hist.empty:
+            candidatos = []
+            for i, r in hist.iterrows():
+                ib = i.astimezone(BRT)
+                if ib.date() == dia_operacao and dtime(8, 35) <= ib.time() <= dtime(8, 55):
+                    candidatos.append((ib, float(r["Close"])))
+            # Só vela iniciada às 08:50 ou depois (fecha 08:55+).
+            # Correção 08/12/2026: às 08:56 a vela 08:50 ainda não
+            # estava no Yahoo e a "mais próxima" pegou a de 08:45
+            # (DXY +0,22 em vez de +0,25 da planilha). Sem vela
+            # 08:50+, retorna None e o loop tenta de novo.
+            candidatos = [c for c in candidatos if c[0].time() >= dtime(8, 50)]
+            if candidatos:
+                ib, close = min(candidatos, key=lambda c: c[0])
+                if close > 0:
+                    var = round((close / prev_close - 1) * 100, 2)
+                    fonte = (
+                        f"Yahoo 5m · vela {ib:%H:%M} BRT close={close:.3f} "
+                        f"· fech. {prev_data:%d/%m}={prev_close:.3f}"
+                    )
+                    print(f"[dxy] capturado {var} ({fonte})", flush=True)
+                    return var, fonte
+            print("[dxy] vela 08:50 ainda não disponível no Yahoo", flush=True)
+    except Exception as e:
+        print(f"[dxy] erro na coleta: {e}", flush=True)
+    return None, None
+
+
+def buscar_dxy_proxy():
+    try:
+        hist = yf.Ticker("DX-Y.NYB").history(period="7d", interval="1d")
+        if hist is None or len(hist) < 2:
+            return None, None
+        ultimo = float(hist["Close"].iloc[-1])
+        anterior = float(hist["Close"].iloc[-2])
+        var = round(((ultimo - anterior) / anterior) * 100, 2)
+        fonte = (
+            f"PROXY · variação diária {hist.index[-1].date():%d/%m} "
+            "(valor real só às 08:55 do dia de operação)"
+        )
+        return var, fonte
+    except Exception:
+        return None, None
+
+
+PARAMS_FILE = DATA_DIR / "params_frozen.json"
+
+
+def operacao_alvo(agora):
+    """Pregão que os parâmetros exibidos devem servir.
+
+    Regra do Rosano: a base é coletada às 20h de dia útil e serve o
+    próximo pregão; durante o pregão (antes das 20h) vale a base
+    coletada às 20h do dia útil anterior. Fim de semana/feriado já
+    aponta para o próximo pregão.
+    """
+    hoje = agora.date()
+    if dia_util_b3(hoje):
+        if agora.time() >= dtime(20, 0):
+            return proximo_dia_util(hoje + timedelta(days=1))
+        return hoje
+    return proximo_dia_util(hoje)
+
+
+def coletar_base(dia_operacao):
+    """Coleta os 4 parâmetros fixos (sem DXY) para o pregão alvo."""
+    dia_referencia = ultimo_dia_util(dia_operacao)
+    dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
+    taxa, fonte_taxa = buscar_taxa_di()
+    ptax = buscar_ptax(dia_referencia)
+    spot, fonte_spot = buscar_comercial_fechamento(dia_referencia)
+    yahoo_spot, _ = _yahoo_spot_close(dia_referencia)
+
+    if spot is not None:
+        comercial, fonte_com = spot, fonte_spot
+    elif ptax is not None:
+        comercial, fonte_com = ptax, "PTAX venda (BCB) · fallback (spot indisponível)"
+    else:
+        comercial, fonte_com = None, "indisponível — preencha manualmente"
+
+    dias_di = calcular_dias_di(dia_operacao)
+    checks = []
+    if comercial is not None and fonte_com.startswith("AwesomeAPI") and yahoo_spot is not None:
+        dif = abs(comercial - yahoo_spot)
+        selo = "confirmado por 2 fontes" if dif <= 5 else "DIVERGÊNCIA — confira"
+        checks.append(f"Spot {selo} (Δ {dif} pts)")
+    if dol is not None and comercial is not None:
+        dif = dol - comercial
+        if taxa is not None and dias_di > 0:
+            justo = comercial * ((1 + taxa / 100) ** (dias_di / 252))
+            carry = round(justo - comercial)
+            if dif < 0 and taxa > 3:
+                checks.append("ALERTA anti-inversão: DOL abaixo do comercial com DI alto")
+            elif abs(dif - carry) > 30:
+                # 08/12/2026: ajuste (5694) passou como "+7 vs spot"
+                # com carry teórico +43 — divergência de 36 pts que a
+                # trava antiga aprovou. Fechamento real fica a até
+                # ~20 pts do carry (cupom cambial); além de 30, suspeitar
+                # de ajuste/fonte errada.
+                checks.append(
+                    f"ALERTA: DOL {dif:+d} pts vs spot diverge do carry "
+                    f"teórico {carry:+d} — confira se é fechamento, não ajuste")
+            else:
+                checks.append(f"Anti-inversão OK · DOL {dif:+d} pts vs spot (carry teórico {carry:+d})")
+        elif dif < 0:
+            checks.append("ALERTA: DOL abaixo do comercial — confira inversão")
+    if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
+        checks.append(f"Spot × PTAX: {abs(spot - ptax)} pts (PTAX é média até ~13h)")
+
+    mesa = fetch_mesa_futuro() or {}
+    extremos = None
+    if mesa.get("maximo") and mesa.get("minimo"):
+        extremos = {
+            "maximaAnterior": mesa["maximo"],
+            "minimaAnterior": mesa["minimo"],
+            "referencia": dia_referencia.strftime("%d/%m/%Y"),
+        }
+    return {
+        "extremos": extremos,
+        "operacao": dia_operacao.isoformat(),
+        "referencia": dia_referencia.isoformat(),
+        "coletadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
+        "values": {
+            "DOLAnterior": dol,
+            "TaxaDI": taxa,
+            "USDComercial": comercial,
+            "DiasDI": dias_di,
+        },
+        "sources": {
+            "DOLAnterior": fonte_dol,
+            "USDComercial": fonte_com,
+            "PTAX": ptax,
+            "TaxaDI": fonte_taxa,
+        },
+        "checks": checks,
+    }
+
+
+def _load_params_store():
+    try:
+        return json.loads(PARAMS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_params_store(store):
+    try:
+        PARAMS_FILE.write_text(
+            json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as e:
+        print(f"[params] erro ao salvar: {e}", flush=True)
+
+
+def montar_params(store):
+    base = store.get("base") or {}
+    dxy = store.get("dxy") or {}
+    anterior = store.get("dxyAnterior") or {}
+    values = base.get("values") or {}
+    dxy_ok = dxy.get("operacao") == base.get("operacao") and dxy.get("value") is not None
+    # Antes das 08:55 mostra o DXY do último pregão (referência, não é
+    # o valor do dia) com contagem regressiva no front.
+    dxy_display = dxy.get("value") if dxy_ok else anterior.get("value")
+    dxy_anterior_data = anterior.get("operacao") or ""
+    referencia = base.get("referencia") or ""
+    operacao = base.get("operacao") or ""
+    fmt_data = lambda iso: (
+        datetime.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "—"
+    )
+    fonte_com = (base.get("sources") or {}).get("USDComercial") or ""
+    return {
+        "diaReferencia": fmt_data(referencia),
+        "diaOperacao": fmt_data(operacao),
+        "atualizadoEm": base.get("coletadoEm") or "—",
+        "fixo": True,
+        "regra": "Base fixa coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT",
+        "dxyColetadoEm": dxy.get("coletadoEm") if dxy_ok else None,
+        "dxyFinal": dxy_ok,
+        "dxyAnteriorData": (
+            datetime.fromisoformat(dxy_anterior_data).strftime("%d/%m/%Y")
+            if dxy_anterior_data else None
+        ),
+        "operacaoIso": operacao,
+        "items": [
+            {"key": "DOLAnterior", "value": values.get("DOLAnterior"),
+             "unit": "pontos",
+             "source": ((base.get("sources") or {}).get("DOLAnterior")
+                        or "fechamento pregão anterior")},
+            {"key": "DXY0855", "value": dxy_display,
+             "unit": "%",
+             "source": ("Yahoo 5m · vela 08:50–08:55" if dxy_ok
+                        else "último pregão · novo fecha 08:55 BRT"),
+             "badge": "REAL 08:55" if dxy_ok else "ÚLTIMO DIA"},
+            {"key": "TaxaDI", "value": values.get("TaxaDI"),
+             "unit": "% a.a.", "source": "BCB SGS 12"},
+            {"key": "USDComercial", "value": values.get("USDComercial"),
+             "unit": "pontos", "source": fonte_com.split("·")[0].strip()},
+            {"key": "DiasDI", "value": values.get("DiasDI"),
+             "unit": "pregões", "source": "calendário B3"},
+        ],
+        "extremos": base.get("extremos"),
+        "sources": base.get("sources") or {},
+        "checks": base.get("checks") or [],
+    }
+
+
+def atualizar_params_agendados():
+    """Aplica a regra de horários e devolve os parâmetros para exibição.
+
+    - Base: só (re)coleta quando o pregão alvo muda — na prática às
+      20h de dia útil (ou na primeira subida/recuperação, uma vez).
+    - DXY0855: só coleta no dia da operação, a partir das 08:56 BRT
+      (vela de 5 min 08:50–08:55 fechada), e fica fixo o resto do dia.
+      Sem proxy mudando na tela.
+    """
+    agora = datetime.now(BRT)
+    alvo = operacao_alvo(agora)
+    store = _load_params_store()
+    changed = False
+
+    base = store.get("base") or {}
+    if base.get("operacao") != alvo.isoformat():
+        store["base"] = coletar_base(alvo)
+        old_dxy = store.get("dxy") or {}
+        if old_dxy.get("operacao") != alvo.isoformat():
+            if old_dxy.get("value") is not None:
+                # o DXY que era do pregão anterior vira referência
+                store["dxyAnterior"] = old_dxy
+            store["dxy"] = {}
+        changed = True
+
+    # Sem DXY anterior guardado (primeira subida): busca o 08:55 do
+    # último pregão uma única vez, só como referência na tela.
+    if not (store.get("dxyAnterior") or {}).get("value") is not None:
+        referencia = ultimo_dia_util(alvo)
+        valor, fonte = buscar_dxy_0855(referencia)
+        if valor is not None:
+            store["dxyAnterior"] = {
+                "operacao": referencia.isoformat(),
+                "value": valor,
+                "source": fonte,
+            }
+            changed = True
+
+    base_atual = store.get("base") or {}
+    if not base_atual.get("extremos") and (
+        alvo > agora.date() or agora.time() < dtime(9, 0)
+    ):
+        mesa = fetch_mesa_futuro() or {}
+        if mesa.get("maximo") and mesa.get("minimo"):
+            base_atual["extremos"] = {
+                "maximaAnterior": mesa["maximo"],
+                "minimaAnterior": mesa["minimo"],
+                "referencia": ultimo_dia_util(alvo).strftime("%d/%m/%Y"),
+            }
+            store["base"] = base_atual
+            changed = True
+
+    dxy = store.get("dxy") or {}
+    if (
+        alvo == agora.date()
+        and agora.time() >= dtime(8, 56)
+        and dxy.get("operacao") != alvo.isoformat()
+    ):
+        valor, fonte = buscar_dxy_0855(alvo)
+        if valor is not None:
+            store["dxy"] = {
+                "operacao": alvo.isoformat(),
+                "value": valor,
+                "source": fonte,
+                "coletadoEm": agora.strftime("%d/%m/%Y %H:%M BRT"),
+            }
+            changed = True
+
+    if changed:
+        _save_params_store(store)
+    return montar_params(store)
+
+
+
+# ============================================================
+# NÍVEIS DO INDICADOR (Charral Frajola — Profit Pro)
+# Fórmulas replicadas exatamente do arquivo do indicador:
+#   AberturaParidade = DOLAnterior * (1 + DXY0855/100)
+#   TaxaOver = ((TaxaDI+1)^(1/DiasUteisAno) - 1) * DiasDI
+#   PrecoJusto = USDComercial * (1 + TaxaOver/100)
+#   Maxima = AberturaParidade * (1 + TaxaOver/100) + AjusteF10
+#   Minima = AberturaParidade * (1 + TaxaOver/100) - AjusteF10
+# ============================================================
+DIAS_UTEIS_ANO = 253
+AJUSTE_F10 = 24
+
+
+def compute_levels(params):
+    if not params:
+        return None
+    values = {i["key"]: i["value"] for i in params.get("items", [])}
+    dol = values.get("DOLAnterior")
+    # Antes das 08:55 os níveis são provisórios, calculados com o DXY
+    # do último pregão (como na planilha do Rosano); às 08:55 fecham
+    # com o DXY0855 real do dia.
+    dxy = values.get("DXY0855")
+    provisorio = not params.get("dxyFinal")
+    taxa = values.get("TaxaDI")
+    comercial = values.get("USDComercial")
+    dias = values.get("DiasDI")
+    if dol is None or taxa is None or comercial is None or dias is None:
+        return None
+    taxa_over = ((taxa + 1) ** (1.0 / DIAS_UTEIS_ANO) - 1) * dias
+    preco_justo = comercial * (1 + taxa_over / 100)
+    abertura = maxima = minima = None
+    if dxy is not None:
+        abertura = dol * (1 + dxy / 100)
+        centro = abertura * (1 + taxa_over / 100)
+        maxima = centro + AJUSTE_F10
+        minima = centro - AJUSTE_F10
+    return {
+        "abertura": round(abertura, 1) if abertura is not None else None,
+        "precoJusto": round(preco_justo, 1),
+        "maxima": round(maxima, 1) if maxima is not None else None,
+        "minima": round(minima, 1) if minima is not None else None,
+        "taxaOver": round(taxa_over, 4),
+        "ajusteF10": AJUSTE_F10,
+        "diasUteisAno": DIAS_UTEIS_ANO,
+        "aguardandoDxy": dxy is None,
+        "provisorio": provisorio and dxy is not None,
+        "basis": round(dol - comercial),
+    }
+
+
+def fetch_spot():
+    try:
+        r = requests.get(
+            "https://economia.awesomeapi.com.br/last/USD-BRL",
+            timeout=10, headers=HEADERS,
+        )
+        r.raise_for_status()
+        cot = r.json()["USDBRL"]
+        return {
+            "bid": float(cot["bid"]),
+            "ask": float(cot["ask"]),
+            "timestamp": cot.get("create_date"),
+        }
+    except Exception as e:
+        print(f"[spot] AwesomeAPI indisponível ({e}); tentando Yahoo BRL=X", flush=True)
+    # Fallback: Yahoo BRL=X (a AwesomeAPI limita IPs de datacenter)
+    try:
+        hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
+        if hist is not None and not hist.empty:
+            last = hist.iloc[-1]
+            return {
+                "bid": float(last["Close"]),
+                "ask": float(last["Close"]),
+                "timestamp": hist.index[-1].strftime("%Y-%m-%d %H:%M:%S"),
+            }
+    except Exception as e:
+        print(f"[spot] Yahoo BRL=X falhou: {e}", flush=True)
+    return None
+
+
+def fetch_mesa_futuro():
+    try:
+        r = requests.get(
+            "https://mesadodolar.com.br/api/v1/futuro",
+            timeout=10, headers=HEADERS,
+        )
+        r.raise_for_status()
+        dados = r.json()["dados"]
+        mn = dados["mais_negociado"]
+        venc = (dados.get("vencimentos") or [{}])[0]
+        return {
+            "simbolo": mn.get("simbolo"),
+            "preco": round(float(mn["preco"]) * 1000) if mn.get("preco") else None,
+            "ultimoNegocioEm": venc.get("ultimo_negocio_em"),
+            "minimo": round(float(venc["minimo"]) * 1000, 1) if venc.get("minimo") else None,
+            "maximo": round(float(venc["maximo"]) * 1000, 1) if venc.get("maximo") else None,
+            "consultadoEm": mn.get("consultado_em"),
+            "atraso": "B3 público · 15 min de atraso",
+        }
+    except Exception as e:
+        print(f"[mesa] {e}", flush=True)
+        return None
+
+
+_BASIS_LIVE = [None]
+
+
+def calibrar_basis(mesa, basis_congelado):
+    """Basis real do dia: futuro B3 (atrasado 15 min) menos o spot
+    daquele mesmo horário, tirado do histórico de preço estimado.
+    Sem isso o preço estimado fica ~15 pts fora e gera toque falso."""
+    try:
+        if not mesa or not mesa.get("preco") or not mesa.get("ultimoNegocioEm"):
+            return _BASIS_LIVE[0]
+        ts = datetime.fromisoformat(
+            mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
+        if datetime.fromtimestamp(ts, BRT).date() != datetime.now(BRT).date():
+            return _BASIS_LIVE[0]
+        ini = datetime.fromtimestamp(ts - 300, UTC).isoformat()
+        fim = datetime.fromtimestamp(ts + 300, UTC).isoformat()
+        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+        _ensure_price_log(conn)
+        # Spot PURO logado na hora: derivar o spot do preço estimado
+        # (row - basis congelado) era autorreferente — depois que o
+        # basis calibrado entrava nos logs, a conta devolvia o basis
+        # congelado de sexta (59) e o estimado ficava ~30 pts fora.
+        row = conn.execute(
+            "SELECT spot FROM price_log WHERE ts BETWEEN ? AND ? "
+            "AND spot IS NOT NULL "
+            "ORDER BY ABS(strftime('%s', ts) - ?) LIMIT 1",
+            (ini, fim, ts)).fetchone()
+        conn.close()
+        if not row:
+            return _BASIS_LIVE[0]
+        spot_entao = row[0]
+        basis = mesa["preco"] - spot_entao
+        if 0 <= basis <= 120:
+            _BASIS_LIVE[0] = round(basis, 1)
+    except Exception as e:
+        print(f"[basis] {e}", flush=True)
+    return _BASIS_LIVE[0]
+
+
+def price_loop():
+    mesa = None
+    cycle = 0
+    while True:
+        try:
+            cycle += 1
+            spot = fetch_spot()
+            if cycle % 4 == 1 or mesa is None:
+                fetched = fetch_mesa_futuro()
+                if fetched:
+                    mesa = fetched
+            with LOCK:
+                params = STATE.get("params")
+            levels = compute_levels(params)
+            estimado = None
+            basis_usado = levels["basis"] if levels else None
+            if spot and levels:
+                basis_live = calibrar_basis(mesa, levels["basis"])
+                if basis_live is not None:
+                    basis_usado = basis_live
+                estimado = round(spot["bid"] * 1000 + basis_usado)
+            # Trava de sanidade: com o futuro B3 (mesa, atraso ~15 min)
+            # fresco, o estimado não pode estar longe dele. Se estiver,
+            # o basis/spot está errado e alerta de toque vira ruído —
+            # suspende WhatsApp de toque/aproximação até recalibrar.
+            confiavel = True
+            divergencia_mesa = None
+            if estimado and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
+                try:
+                    mesa_ts = datetime.fromisoformat(
+                        mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
+                    if time.time() - mesa_ts <= 25 * 60:
+                        divergencia_mesa = round(estimado - mesa["preco"], 1)
+                        confiavel = abs(divergencia_mesa) <= 15
+                except Exception:
+                    pass
+            with LOCK:
+                bias_now = STATE.get("bias")
+                agenda_now = STATE.get("agenda")
+                STATE["levels"] = levels
+                STATE["price"] = {
+                    "spot": round(spot["bid"] * 1000, 1) if spot else None,
+                    "spotTimestamp": spot["timestamp"] if spot else None,
+                    "basis": basis_usado,
+                    "estimadoWdo": estimado,
+                    "confiavel": confiavel,
+                    "divergenciaMesa": divergencia_mesa,
+                    "mesa": mesa,
+                    "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
+                }
+            extremos = compute_extremos(params)
+            vtc = update_vtc(estimado)
+            items = all_levels(levels, extremos, vtc)
+            with LOCK:
+                STATE["extremos"] = extremos
+                STATE["vtc"] = vtc
+                STATE["levelsAll"] = items
+            if estimado and levels:
+                backfill_price_history(levels.get("basis") or 0)
+                log_price(estimado, round(spot["bid"] * 1000, 1) if spot else None)
+            evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
+            update_touch_outcomes(estimado)
+            maybe_preopen(params, levels, bias_now, agenda_now)
+        except Exception as e:
+            print(f"[price] {e}", flush=True)
+        time.sleep(15)
+
+
+
+
+
+# ============================================================
+# HISTÓRICO DE PREÇO ESTIMADO (gráfico ao vivo, 1 ponto/min)
+# ============================================================
+_LAST_PRICE_LOG = [0.0]
+_BACKFILL_DAY = [None]
+
+
+def _ensure_price_log(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS price_log "
+        "(ts TEXT, price REAL, spot REAL)"
+    )
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(price_log)")]
+    if "spot" not in cols:
+        conn.execute("ALTER TABLE price_log ADD COLUMN spot REAL")
+
+
+def log_price(price, spot_pts=None):
+    if not price or time.time() - _LAST_PRICE_LOG[0] < 14:
+        return
+    _LAST_PRICE_LOG[0] = time.time()
+    try:
+        conn = _db()
+        _ensure_price_log(conn)
+        conn.execute(
+            "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
+            (datetime.now(UTC).isoformat(), price, spot_pts),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[price-log] {e}", flush=True)
+
+
+def backfill_price_history(basis):
+    """Preenche o dia com velas M1 do spot Yahoo + basis (OHLC por minuto)."""
+    try:
+        conn = _db()
+        _ensure_price_log(conn)
+        today = datetime.now(BRT).date()
+        if _BACKFILL_DAY[0] == today:
+            conn.close()
+            return
+        _BACKFILL_DAY[0] = today
+        rows = conn.execute(
+            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 400"
+        ).fetchall()
+        today_rows = [
+            r for r in rows
+            if datetime.fromisoformat(r[0]).astimezone(BRT).date() == today
+        ]
+        session_rows = [
+            r for r in rows
+            if 8 <= datetime.fromisoformat(r[0]).astimezone(BRT).hour < 18
+        ]
+        if len(session_rows) >= 960:
+            conn.close()
+            return
+        hist = yf.Ticker("BRL=X").history(period="5d", interval="1m")
+        if hist is None or hist.empty:
+            conn.close()
+            return
+        if len(hist) < 20:
+            conn.close()
+            return
+        # substitui os pontos esparsos pela série M1 da última sessão
+        conn.execute("DELETE FROM price_log")
+        for ts, row in hist.tail(3000).iterrows():
+            dt = ts.to_pydatetime()
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=BRT)
+            if not (8 <= dt.astimezone(BRT).hour < 18):
+                continue
+            ohlc = [
+                (0, float(row["Open"])),
+                (15, float(row["High"])),
+                (30, float(row["Low"])),
+                (45, float(row["Close"])),
+            ]
+            for offset, value in ohlc:
+                point_dt = dt + timedelta(seconds=offset)
+                conn.execute(
+                    "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
+                    (point_dt.astimezone(UTC).isoformat(),
+                     round(value * 1000 + basis, 1),
+                     round(value * 1000, 1)),
+                )
+        conn.commit()
+        conn.close()
+        print("[price-log] backfill M1 do dia concluído", flush=True)
+    except Exception as e:
+        print(f"[price-log] backfill: {e}", flush=True)
+
+
+
+def price_history():
+    try:
+        conn = _db()
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
+        )
+        rows = conn.execute(
+            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 6000"
+        ).fetchall()
+        conn.close()
+        points = []
+        for ts, price in reversed(rows):
+            dt = datetime.fromisoformat(ts).astimezone(BRT)
+            points.append({
+                "time": dt.strftime("%H:%M"),
+                "date": dt.strftime("%d/%m"),
+                "epoch": int(dt.timestamp()),
+                "price": price,
+            })
+        return points
+    except Exception:
+        return []
+
+
+# ============================================================
+# EXTREMOS (dia anterior) + VTC (pós-PTAX) + CONFLUÊNCIA DE NÍVEIS
+# ============================================================
+VTC_FILE = DATA_DIR / "vtc.json"
+EXTREMO_DEFS = [
+    ("ext1Sup", "Extremo 1 superior", -7.0, "max"),
+    ("ext1Inf", "Extremo 1 inferior", 7.0, "min"),
+    ("ext2Sup", "Extremo 2 superior", 11.0, "max"),
+    ("ext2Inf", "Extremo 2 inferior", -11.0, "min"),
+    ("ext3Sup", "Extremo 3 superior", 14.5, "max"),
+    ("ext3Inf", "Extremo 3 inferior", -14.5, "min"),
+]
+VTC_DEFS = [
+    ("vtcResBaixa", "VTC resistência baixa"),
+    ("vtcResAlta", "VTC resistência alta"),
+    ("vtcSupBaixa", "VTC suporte baixa"),
+    ("vtcSupAlta", "VTC suporte alta"),
+]
+CONFLUENCE_RANGE = 7.0
+
+
+def compute_extremos(params):
+    raw = (params or {}).get("extremos") or {}
+    maxima = raw.get("maximaAnterior")
+    minima = raw.get("minimaAnterior")
+    if not maxima or not minima:
+        return None
+    levels = {}
+    for key, _name, offset, base in EXTREMO_DEFS:
+        levels[key] = round((maxima if base == "max" else minima) + offset, 1)
+    return {
+        "maximaAnterior": maxima,
+        "minimaAnterior": minima,
+        "referencia": raw.get("referencia"),
+        "levels": levels,
+    }
+
+
+def fetch_ptax_abertura(dia):
+    """Primeiro boletim PTAX do dia (abertura, ~10h) via BCB Olinda."""
+    try:
+        url = (
+            "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+            "CotacaoMoedaDia(moeda=@moeda,dataCotacao=@dataCotacao)"
+            f"?@moeda='USD'&@dataCotacao='{dia.strftime('%m-%d-%Y')}'&$format=json"
+        )
+        r = requests.get(url, timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        boletins = r.json().get("value") or []
+        for boletim in boletins:
+            if boletim.get("tipoBoletim") == "Abertura":
+                return {
+                    "ptax": round(float(boletim["cotacaoVenda"]) * 1000, 1),
+                    "hora": boletim.get("dataHoraCotacao"),
+                }
+    except Exception as e:
+        print(f"[ptax-abertura] {e}", flush=True)
+    return None
+
+
+def compute_vtc_levels(ptax, frp0, config):
+    stress = float(config.get("vtcStress") or 10)
+    delta_baixa = float(config.get("vtcDeltaBaixa") or 0.0045)
+    delta_alta = float(config.get("vtcDeltaAlta") or 0.005)
+    base = ptax + frp0
+    base_stress = base + stress
+    return {
+        "base": round(base, 1),
+        "levels": {
+            "vtcResBaixa": round(base * (1 + delta_baixa), 1),
+            "vtcResAlta": round(base_stress * (1 + delta_alta), 1),
+            "vtcSupBaixa": round(base * (1 - delta_baixa), 1),
+            "vtcSupAlta": round(base_stress * (1 - delta_alta), 1),
+        },
+    }
+
+
+def update_vtc(price_estimated):
+    """Fecha o VTC do dia a partir das 10:15 BRT e congela.
+
+    PTAX oficial do BCB; FRP0 manual (config) ou estimado como
+    preço WDO estimado − PTAX na foto das 10:15.
+    """
+    now = datetime.now(BRT)
+    today = now.date()
+    store = {}
+    try:
+        store = json.loads(VTC_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        store = {}
+    if store.get("date") == today.isoformat() and store.get("levels"):
+        config = load_config()
+        manual = config.get("vtcFrp0Manual")
+        if manual not in (None, "") and store.get("frp0Fonte") != "manual":
+            frp0 = float(manual)
+            computed = compute_vtc_levels(store["ptax"], frp0, config)
+            store.update({
+                "frp0": round(frp0, 1), "frp0Fonte": "manual",
+                "base": computed["base"], "levels": computed["levels"],
+            })
+            VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
+        return {**store, "status": "fechado"}
+    if not dia_util_b3(today):
+        return {"status": "sem-pregao"}
+    if now.time() < dtime(10, 15):
+        return {"status": "aguardando", "fechaEm": "10:15 BRT"}
+    ptax_info = fetch_ptax_abertura(today)
+    if not ptax_info:
+        return {"status": "aguardando-ptax"}
+    config = load_config()
+    manual = config.get("vtcFrp0Manual")
+    if manual not in (None, ""):
+        frp0, fonte = float(manual), "manual"
+    elif price_estimated:
+        frp0, fonte = price_estimated - ptax_info["ptax"], "estimado"
+    else:
+        return {"status": "aguardando-preco", "ptax": ptax_info["ptax"]}
+    computed = compute_vtc_levels(ptax_info["ptax"], frp0, config)
+    store = {
+        "date": today.isoformat(),
+        "ptax": ptax_info["ptax"],
+        "ptaxHora": ptax_info["hora"],
+        "frp0": round(frp0, 1),
+        "frp0Fonte": fonte,
+        "base": computed["base"],
+        "levels": computed["levels"],
+        "fechadoEm": now.strftime("%H:%M BRT"),
+    }
+    try:
+        VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
+    except Exception as e:
+        print(f"[vtc] {e}", flush=True)
+    return {**store, "status": "fechado"}
+
+
+def all_levels(paridade, extremos, vtc):
+    """Lista única de níveis com grupo, para confluência e alertas."""
+    items = []
+    if paridade:
+        for key, name in LEVEL_NAMES.items():
+            if paridade.get(key) is not None:
+                items.append({"key": key, "name": name, "group": "paridade",
+                              "value": paridade[key]})
+    if extremos:
+        for key, name, _off, _base in EXTREMO_DEFS:
+            items.append({"key": key, "name": name, "group": "extremos",
+                          "value": extremos["levels"][key]})
+    if vtc and vtc.get("levels"):
+        for key, name in VTC_DEFS:
+            items.append({"key": key, "name": name, "group": "vtc",
+                          "value": vtc["levels"][key]})
+    for item in items:
+        groups = {
+            other["group"] for other in items
+            if other["key"] != item["key"]
+            and abs(other["value"] - item["value"]) <= CONFLUENCE_RANGE
+        }
+        item["confluenceGroups"] = sorted(groups - {item["group"]})
+        item["confluence"] = len(groups | {item["group"]})
+    return items
+
+
+# ============================================================
+# CONFIGURAÇÕES + ALERTAS WHATSAPP + REGISTRO DE TOQUES
+# A URL da API fica só no servidor (env), nunca é exibida na tela.
+# ============================================================
+# Definida no .env do servidor (fora do Git). Sem ela, alertas WhatsApp ficam inativos.
+WHATSAPP_API_URL = os.environ.get("WHATSAPP_API_URL", "")
+CONFIG_FILE = DATA_DIR / "config.json"
+ALERT_SENT_FILE = DATA_DIR / "alert_sent.json"
+DEFAULT_CONFIG = {
+    "whatsappDestination": os.environ.get("WHATSAPP_DESTINATION", ""),
+    "whatsappApiUrl": "",
+    "whatsappEnabled": True,
+    "alertTouch": True,
+    "alertApproach": True,
+    "alertNews": True,
+    "alertPreOpen": True,
+    "approachDistance": 5,
+    "vtcStress": 10,
+    "vtcDeltaBaixa": 0.0045,
+    "vtcDeltaAlta": 0.005,
+    "vtcFrp0Manual": None,
+}
+LEVEL_NAMES = {
+    "maxima": "Máxima (MaxDol)",
+    "abertura": "Abertura (AberturaDol)",
+    "precoJusto": "Preço Justo",
+    "minima": "Mínima (MinDol)",
+    "ext1Sup": "Extremo 1 superior", "ext1Inf": "Extremo 1 inferior",
+    "ext2Sup": "Extremo 2 superior", "ext2Inf": "Extremo 2 inferior",
+    "ext3Sup": "Extremo 3 superior", "ext3Inf": "Extremo 3 inferior",
+    "vtcResBaixa": "VTC resistência baixa", "vtcResAlta": "VTC resistência alta",
+    "vtcSupBaixa": "VTC suporte baixa", "vtcSupAlta": "VTC suporte alta",
+}
+
+
+def load_config():
+    config = dict(DEFAULT_CONFIG)
+    try:
+        saved = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        for key in DEFAULT_CONFIG:
+            if key in saved:
+                config[key] = saved[key]
+    except Exception:
+        pass
+    return config
+
+
+def save_config(config):
+    try:
+        CONFIG_FILE.write_text(
+            json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except Exception as e:
+        print(f"[config] {e}", flush=True)
+
+
+def _alert_sent_load():
+    try:
+        return json.loads(ALERT_SENT_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _alert_sent_save(data):
+    try:
+        ALERT_SENT_FILE.write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+    except Exception:
+        pass
+
+
+def send_whatsapp(text, kind):
+    """Envia alerta ao destino configurado. Retorna (ok, detalhe)."""
+    config = load_config()
+    toggle = {
+        "touch": "alertTouch",
+        "approach": "alertApproach",
+        "news": "alertNews",
+        "preopen": "alertPreOpen",
+        "test": None,
+    }.get(kind)
+    if not config.get("whatsappEnabled"):
+        return False, "WhatsApp desativado nas configurações"
+    if toggle and not config.get(toggle):
+        return False, f"alerta {kind} desativado"
+    api_url = str(config.get("whatsappApiUrl") or "").strip() or WHATSAPP_API_URL
+    if not api_url:
+        return False, "API de WhatsApp não configurada"
+    destination = str(config.get("whatsappDestination") or "").strip()
+    if not destination:
+        return False, "destino não configurado"
+    number = destination if "@" in destination else "".join(
+        ch for ch in destination if ch.isdigit()
+    )
+    try:
+        r = requests.post(
+            api_url,
+            json={"number": number, "message": text},
+            timeout=20, headers=HEADERS,
+        )
+        ok = r.status_code < 300
+        detail = f"HTTP {r.status_code}"
+        try:
+            body = r.json()
+            if isinstance(body, dict) and body.get("success") is False:
+                ok = False
+                detail = str(body.get("error") or detail)
+        except Exception:
+            pass
+    except Exception as e:
+        ok, detail = False, str(e)
+    with LOCK:
+        STATE["whatsappLast"] = {
+            "ok": ok, "kind": kind, "detail": detail,
+            "at": datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT"),
+        }
+    print(f"[whatsapp] {kind} ok={ok} {detail}", flush=True)
+    return ok, detail
+
+
+def _db():
+    conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS touches ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, level TEXT, "
+        "value REAL, price REAL, bias_score INTEGER, bias_label TEXT, "
+        "pair_state TEXT, provisional INTEGER, "
+        "out5 REAL, out15 REAL, out30 REAL)"
+    )
+    return conn
+
+
+def record_touch(level, value, price, bias, provisional):
+    try:
+        conn = _db()
+        conn.execute(
+            "INSERT INTO touches (ts, level, value, price, bias_score, "
+            "bias_label, pair_state, provisional) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                datetime.now(UTC).isoformat(), level, value, price,
+                (bias or {}).get("score"), (bias or {}).get("label"),
+                ((bias or {}).get("pairEuropeMxn") or {}).get("state"),
+                1 if provisional else 0,
+            ),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[touches] {e}", flush=True)
+
+
+def update_touch_outcomes(price):
+    if not price:
+        return
+    try:
+        conn = _db()
+        now = datetime.now(UTC)
+        rows = conn.execute(
+            "SELECT id, ts, price, out5, out15, out30 FROM touches "
+            "WHERE out30 IS NULL ORDER BY id DESC LIMIT 50"
+        ).fetchall()
+        for tid, ts, touch_price, out5, out15, out30 in rows:
+            elapsed = (now - datetime.fromisoformat(ts)).total_seconds() / 60
+            diff = round(price - touch_price, 1)
+            updates = {}
+            if out5 is None and elapsed >= 5:
+                updates["out5"] = diff
+            if out15 is None and elapsed >= 15:
+                updates["out15"] = diff
+            if out30 is None and elapsed >= 30:
+                updates["out30"] = diff
+            for col, val in updates.items():
+                conn.execute(
+                    f"UPDATE touches SET {col} = ? WHERE id = ?", (val, tid)
+                )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[touches-outcome] {e}", flush=True)
+
+
+def recent_touches():
+    try:
+        conn = _db()
+        rows = conn.execute(
+            "SELECT ts, level, value, price, bias_score, bias_label, "
+            "provisional, out5, out15, out30 FROM touches "
+            "ORDER BY id DESC LIMIT 20"
+        ).fetchall()
+        conn.close()
+        return [
+            {
+                "time": datetime.fromisoformat(r[0]).astimezone(BRT).strftime("%d/%m %H:%M"),
+                "level": r[1], "levelName": LEVEL_NAMES.get(r[1], r[1]),
+                "value": r[2], "price": r[3], "biasScore": r[4],
+                "biasLabel": r[5], "provisional": bool(r[6]),
+                "out5": r[7], "out15": r[8], "out30": r[9],
+            }
+            for r in rows
+        ]
+    except Exception:
+        return []
+
+
+def context_verdict(level, bias):
+    score = (bias or {}).get("score") or 0
+    if level == "maxima":
+        if score <= -25:
+            return "a favor da reversão (viés vendido)"
+        if score >= 25:
+            return "contra a reversão — cautela, risco de rompimento"
+    if level == "minima":
+        if score >= 25:
+            return "a favor da reversão (viés comprado)"
+        if score <= -25:
+            return "contra a reversão — cautela, risco de rompimento"
+    return "contexto neutro do viés"
+
+
+_SERVER_TOUCH = {}
+
+
+def evaluate_level_alerts(price, levels, bias, items=None, confiavel=True):
+    """Toque/aproximação no servidor: WhatsApp + registro, mesmo com
+    o navegador fechado. A voz continua no navegador."""
+    if not price or not levels:
+        return
+    if not confiavel:
+        # Preço estimado divergindo do futuro B3: sem alerta de
+        # toque/aproximação (alerta errado é pior que nenhum).
+        # Só atualiza a referência para não disparar na volta.
+        for st in _SERVER_TOUCH.values():
+            st["lastPrice"] = price
+        return
+    agora = datetime.now(BRT)
+    if (not dia_util_b3(agora.date()) or levels.get("provisorio")
+            or not (dtime(8, 55) <= agora.time() <= dtime(17, 30))):
+        return
+    config = load_config()
+    approach = max(1, int(config.get("approachDistance") or 5))
+    touch_messages = []
+    now = time.time()
+    if items is None:
+        items = [
+            {"key": k, "name": n, "group": "paridade",
+             "value": levels.get(k), "confluence": 1, "confluenceGroups": []}
+            for k, n in LEVEL_NAMES.items() if levels.get(k) is not None
+        ]
+    for item in items:
+        key, name, value = item["key"], item["name"], item["value"]
+        if value is None:
+            continue
+        # Política anti-ruído: paridade e extremos sempre alertam;
+        # VTC só com confluência de outro grupo a até 7 pontos.
+        alert_ok = item["group"] in ("paridade", "extremos") or (
+            item["group"] == "vtc" and item.get("confluence", 1) >= 2
+        )
+        st = _SERVER_TOUCH.setdefault(
+            key, {"armed": True, "approachArmed": True, "last": 0,
+                  "lastPrice": None, "initialized": False}
+        )
+        dist = abs(price - value)
+        if not st["initialized"]:
+            # primeira leitura após subir: só estabelece a base, sem
+            # disparar alerta pelo preço já estar no nível
+            st["initialized"] = True
+            st["armed"] = dist > 10
+            st["approachArmed"] = dist > approach + 5
+            st["lastPrice"] = price
+            continue
+        if dist > 15:
+            st["armed"] = True
+        if dist > approach + 5:
+            st["approachArmed"] = True
+        crossed = st["lastPrice"] is not None and (
+            (st["lastPrice"] < value <= price)
+            or (st["lastPrice"] > value >= price)
+        )
+        touching = dist <= 2 or crossed
+        verdict = context_verdict(key, bias)
+        if item.get("confluence", 1) >= 2:
+            verdict += (
+                f" · CONFLUÊNCIA com {', '.join(item['confluenceGroups'])}"
+            )
+        bias_txt = (
+            f"Viés {(bias or {}).get('label', '—')} "
+            f"({(bias or {}).get('score', 0):+d})"
+        )
+        prov = " (nível provisório)" if levels.get("provisorio") else ""
+        if touching and alert_ok and st["armed"] and now - st["last"] > 1800:
+            st["armed"] = False
+            st["approachArmed"] = False
+            st["last"] = now
+            record_touch(key, value, price, bias, levels.get("provisorio"))
+            touch_messages.append(f"📍 {name}: {value:.0f}")
+        # Aproximação NÃO alerta (decisão do Rosano 07/12): só toque.
+        st["lastPrice"] = price
+    if touch_messages:
+        send_whatsapp(
+            "🔔 *CHARRAL* — tocou marcação\n"
+            + "\n".join(touch_messages) + "\n"
+            f"Preço agora: ~{price:.0f} · {bias_txt}\n"
+            "👉 Só o toque. Entrada é pelo seu gatilho no Profit.",
+            "touch",
+        )
+
+
+def maybe_news_alert(agenda):
+    if not agenda or not agenda.get("alert"):
+        return
+    alert = agenda["alert"]
+    if alert["level"] not in ("ambar", "vermelho"):
+        return
+    ev = alert["event"]
+    key = f"news:{ev['title']}:{ev['timeUtc']}:{alert['level']}"
+    sent = _alert_sent_load()
+    if sent.get(key):
+        return
+    sent[key] = datetime.now(UTC).isoformat()
+    _alert_sent_save(sent)
+    when = "em 15 min" if alert["level"] == "ambar" else "em 5 min"
+    send_whatsapp(
+        f"⚠️ *CHARRAL* — notícia forte {when}\n"
+        f"{ev['title']} às {ev['timeBrt']} BRT\n"
+        "👉 Evite abrir ou aumentar posição agora.",
+        "news",
+    )
+
+
+def build_preopen_summary(params, levels, bias, agenda):
+    items = {i["key"]: i["value"] for i in (params or {}).get("items", [])}
+    next_ev = (agenda or {}).get("nextTierA") or {}
+    lines = [
+        f"🌅 *CHARRAL* — pregão {(params or {}).get('diaOperacao', '—')}",
+        f"Viés: {(bias or {}).get('label', '—')} ({(bias or {}).get('score', 0):+d}/100)",
+    ]
+    if levels:
+        lines.append(
+            f"📍 Máxima {levels.get('maxima'):.0f} · Preço Justo "
+            f"{levels.get('precoJusto'):.0f} · Mínima {levels.get('minima'):.0f}")
+    lines.append(
+        f"Parâmetros: DOL {items.get('DOLAnterior', '—')} · "
+        f"DXY {items.get('DXY0855', '—')}% · DI {items.get('TaxaDI', '—')} · "
+        f"Comercial {items.get('USDComercial', '—')} · Dias {items.get('DiasDI', '—')}")
+    if next_ev:
+        lines.append(
+            f"⚠️ Notícia forte: {next_ev.get('title')} "
+            f"{next_ev.get('timeBrt')} BRT")
+    return "\n".join(lines)
+
+
+def maybe_preopen(params, levels, bias, agenda):
+    now = datetime.now(BRT)
+    if not dia_util_b3(now.date()) or now.time() < dtime(8, 56):
+        return
+    if not params or not params.get("dxyFinal"):
+        return
+    key = f"preopen:{now.date().isoformat()}"
+    sent = _alert_sent_load()
+    if sent.get(key):
+        return
+    text = build_preopen_summary(params, levels, bias, agenda)
+    sent[key] = datetime.now(UTC).isoformat()
+    _alert_sent_save(sent)
+    with LOCK:
+        STATE["preOpen"] = {
+            "date": now.strftime("%d/%m/%Y"),
+            "at": now.strftime("%H:%M BRT"),
+            "text": text,
+        }
+    send_whatsapp(text, "preopen")
+
+
+def score_history():
+    try:
+        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+        rows = conn.execute(
+            "SELECT ts, score FROM score_log ORDER BY ts DESC LIMIT 200"
+        ).fetchall()
+        conn.close()
+        today = datetime.now(BRT).date()
+        points = []
+        for ts, score in reversed(rows):
+            dt = datetime.fromisoformat(ts).astimezone(BRT)
+            if dt.date() == today:
+                points.append({"time": dt.strftime("%H:%M"), "score": score})
+        return points
+    except Exception:
+        return []
+
+
+# ============================================================
+# AGENDA ECONÔMICA (Tier A, alerta T-15)
+# ============================================================
+TIER_A_KEYWORDS = [
+    "fomc", "federal funds rate", "fed chair", "powell",
+    "non-farm", "nonfarm", "payroll", "unemployment rate",
+    "cpi", "consumer price", "pce", "ppi", "producer price",
+    "retail sales", "ism manufacturing", "ism services",
+    "advance gdp", "prelim gdp",
+    "copom", "ipca", "selic", "focus", "gdp", "pib",
+]
+CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+
+def fetch_calendar():
+    events = []
+    verified = False
+    try:
+        r = requests.get(CALENDAR_URL, timeout=20, headers=HEADERS)
+        r.raise_for_status()
+        raw = r.json()
+        verified = True
+        for ev in raw:
+            country = (ev.get("country") or "").upper()
+            if country not in ("USD", "BRL"):
+                continue
+            impact = (ev.get("impact") or "").strip()
+            title = ev.get("title") or ""
+            # deduplica divulgações simultâneas (ex.: FOMC decisão/ata/projeções,
+            # CPI m/m e y/y no mesmo horário viram um alerta só)
+            if any(s in title.lower() for s in (
+                "economic projections", "fomc statement", "y/y",
+            )):
+                continue
+            is_tier_a = impact.lower() == "high" and any(
+                k in title.lower() for k in TIER_A_KEYWORDS
+            )
+            if impact.lower() != "high" and not is_tier_a:
+                continue
+            try:
+                dt = datetime.fromisoformat(
+                    (ev.get("date") or "").replace("Z", "+00:00")
+                )
+            except Exception:
+                continue
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            events.append({
+                "title": title,
+                "country": country,
+                "impact": "ALTO" if impact.lower() == "high" else impact.upper(),
+                "tierA": bool(is_tier_a),
+                "timeUtc": dt.astimezone(UTC).isoformat(),
+                "timeBrt": dt.astimezone(BRT).strftime("%d/%m %H:%M"),
+                "forecast": ev.get("forecast") or "—",
+                "previous": ev.get("previous") or "—",
+                "actual": ev.get("actual") or "Aguardando",
+            })
+    except Exception as e:
+        print(f"[calendar] erro: {e}", flush=True)
+    events.sort(key=lambda e: e["timeUtc"])
+    return events, verified
+
+
+# ============================================================
+# Backtest novembro/2026: parâmetros históricos de um pregão
+# Fontes públicas: brapi (WDOZ26 ajuste/máx/mín), Yahoo
+# (BRL=X fechamento e DXY 08:50) e BCB SGS 12 (TaxaDI).
+# ============================================================
+_BACKTEST_CACHE = {}
+
+
+def _yahoo_chart(symbol, inicio, fim, intervalo):
+    from urllib.parse import quote
+    url = (
+        f"https://query1.finance.yahoo.com/v8/finance/chart/"
+        f"{quote(symbol, safe='')}?period1={int(inicio.timestamp())}"
+        f"&period2={int(fim.timestamp())}&interval={intervalo}"
+        f"&includePrePost=false"
+    )
+    r = requests.get(url, timeout=20, headers=HEADERS)
+    r.raise_for_status()
+    result = (r.json().get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    dados = result[0]
+    quote_dados = (dados.get("indicators") or {}).get("quote") or [{}]
+    closes = quote_dados[0].get("close") or []
+    return [
+        (datetime.fromtimestamp(ts, BRT), close)
+        for ts, close in zip(dados.get("timestamp") or [], closes)
+        if close is not None
+    ]
+
+
+def parametros_historicos_novembro(dia):
+    """Parâmetros do Charral para um pregão de novembro/2026."""
+    if dia in _BACKTEST_CACHE:
+        return _BACKTEST_CACHE[dia]
+    operacao = date(2026, 11, dia)
+    if not dia_util_b3(operacao):
+        return {"ok": False, "erro": f"{operacao:%d/%m/%Y} não é dia útil B3"}
+    referencia = ultimo_dia_util(operacao)
+    erros = []
+    fontes = {}
+
+    # WDOZ26: ajuste (DOLAnterior) e extremos do pregão anterior.
+    dol = maxima_ant = minima_ant = None
+    try:
+        r = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={
+                "symbol": "WDOZ26",
+                "startDate": (referencia - timedelta(days=10)).isoformat(),
+                "endDate": referencia.isoformat(),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        historico = ((r.json().get("future") or {}).get("history")) or []
+        for item in historico:
+            item_data = datetime.fromtimestamp(item["date"], UTC).date()
+            if item_data == referencia and item.get("settlement"):
+                dol = round(float(item["settlement"]))
+                maxima_ant = float(item["high"]) if item.get("high") else None
+                minima_ant = float(item["low"]) if item.get("low") else None
+                fontes["DOLAnterior"] = "brapi WDOZ26 · preço de ajuste"
+                fontes["extremos"] = "brapi WDOZ26 · máxima/mínima"
+                break
+    except Exception as e:
+        erros.append(f"WDOZ26: {e}")
+    if dol is None:
+        erros.append("DOLAnterior não encontrado")
+    if maxima_ant is None or minima_ant is None:
+        erros.append("extremos do dia anterior não encontrados")
+
+    # USDComercial: fechamento diário BRL=X do pregão anterior.
+    # O timestamp diário do Yahoo cai às 21h BRT da véspera.
+    comercial = None
+    try:
+        serie = _yahoo_chart(
+            "BRL=X",
+            datetime.combine(referencia - timedelta(days=10), dtime(0), BRT),
+            datetime.combine(referencia + timedelta(days=2), dtime(0), BRT),
+            "1d",
+        )
+        for ts, close in serie:
+            if ts.date() + timedelta(days=1) == referencia:
+                comercial = round(close * 1000)
+                fontes["USDComercial"] = "Yahoo BRL=X · fechamento diário"
+    except Exception as e:
+        erros.append(f"BRL=X: {e}")
+    if comercial is None:
+        erros.append("USDComercial não encontrado")
+
+    # TaxaDI: CDI diário BCB SGS 12 até o pregão anterior.
+    taxa = None
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados",
+            params={
+                "formato": "json",
+                "dataInicial": (referencia - timedelta(days=15)).strftime("%d/%m/%Y"),
+                "dataFinal": referencia.strftime("%d/%m/%Y"),
+            },
+            timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        dados = r.json()
+        if dados:
+            diaria = float(dados[-1]["valor"]) / 100
+            taxa = round(((1 + diaria) ** 252 - 1) * 100, 3)
+            fontes["TaxaDI"] = f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
+    except Exception as e:
+        erros.append(f"TaxaDI: {e}")
+    if taxa is None:
+        erros.append("TaxaDI não encontrada")
+
+    # DXY0855: vela 5m 08:50–08:55 do dia vs fechamento anterior.
+    dxy = None
+    try:
+        diarios = _yahoo_chart(
+            "DX-Y.NYB",
+            datetime.combine(operacao - timedelta(days=10), dtime(0), BRT),
+            datetime.combine(operacao + timedelta(days=1), dtime(0), BRT),
+            "1d",
+        )
+        anteriores = [c for ts, c in diarios if ts.date() < operacao]
+        intraday = _yahoo_chart(
+            "DX-Y.NYB",
+            datetime.combine(operacao - timedelta(days=2), dtime(0), BRT),
+            datetime.combine(operacao, dtime(9, 30), BRT),
+            "5m",
+        )
+        limite = datetime.combine(operacao, dtime(8, 50), BRT)
+        disponiveis = [(ts, c) for ts, c in intraday if ts <= limite]
+        if anteriores and disponiveis:
+            ts_vela, close_vela = disponiveis[-1]
+            dxy = round((close_vela / anteriores[-1] - 1) * 100, 2)
+            fontes["DXY0855"] = (
+                "Yahoo DX-Y.NYB · vela 08:50–08:55 BRT"
+                if ts_vela == limite else
+                f"Yahoo DX-Y.NYB · último preço até 08:55 "
+                f"({ts_vela:%d/%m %H:%M} BRT, feriado EUA)"
+            )
+    except Exception as e:
+        erros.append(f"DXY: {e}")
+    if dxy is None:
+        erros.append("DXY0855 não encontrado")
+
+    # Dias úteis restantes no mês após o pregão (a fórmula geral
+    # zera no primeiro pregão do mês, cuja base é do mês anterior).
+    dias_di = sum(
+        1 for d in range(operacao.day + 1, 31)
+        if _valid_day(operacao.year, operacao.month, d)
+        and dia_util_b3(date(operacao.year, operacao.month, d))
+    )
+    parametros = {
+        "DOLAnterior": dol,
+        "DXY0855": dxy,
+        "TaxaDI": taxa,
+        "USDComercial": comercial,
+        "DiasDI": dias_di,
+    }
+    niveis = None
+    if all(v is not None for v in parametros.values()):
+        niveis = compute_levels({
+            "dxyFinal": True,
+            "items": [{"key": k, "value": v} for k, v in parametros.items()],
+        })
+    extremos = None
+    if maxima_ant is not None and minima_ant is not None:
+        extremos = {
+            "maximaAnterior": maxima_ant,
+            "minimaAnterior": minima_ant,
+            "niveis": {
+                "extremo1Superior": round(maxima_ant - 7.0, 1),
+                "extremo1Inferior": round(minima_ant + 7.0, 1),
+                "extremo2Superior": round(maxima_ant + 11.0, 1),
+                "extremo2Inferior": round(minima_ant - 11.0, 1),
+                "extremo3Superior": round(maxima_ant + 14.5, 1),
+                "extremo3Inferior": round(minima_ant - 14.5, 1),
+            },
+        }
+    resultado = {
+        "ok": not erros,
+        "servico": "Charral - parametros historicos novembro/2026",
+        "contrato": "WDOZ26",
+        "diaOperacao": operacao.strftime("%d/%m/%Y"),
+        "operacaoIso": operacao.isoformat(),
+        "dia": operacao.day, "mes": operacao.month, "ano": operacao.year,
+        "referencia": referencia.strftime("%d/%m/%Y"),
+        "parametros": parametros,
+        "extremos": extremos,
+        "niveis": niveis,
+        "fontes": fontes,
+        "erros": erros,
+    }
+    if resultado["ok"]:
+        _BACKTEST_CACHE[dia] = resultado
+    return resultado
+
+
+def agenda_state(events, verified, now_brt):
+    now_utc = datetime.now(UTC)
+    upcoming = []
+    for ev in events:
+        dt = datetime.fromisoformat(ev["timeUtc"])
+        minutes = (dt - now_utc).total_seconds() / 60
+        if minutes >= -45:
+            item = dict(ev)
+            item["minutesTo"] = round(minutes)
+            upcoming.append(item)
+    next_tier_a = next(
+        (e for e in upcoming if e["tierA"] and e["minutesTo"] >= -30), None
+    )
+    alert = None
+    if next_tier_a:
+        m = next_tier_a["minutesTo"]
+        if -30 <= m < 0:
+            alert = {"level": "pos", "event": next_tier_a,
+                     "text": "Janela de volatilidade — viés suspenso"}
+        elif m <= 5:
+            alert = {"level": "vermelho", "event": next_tier_a,
+                     "text": "Evento iminente — viés congelado"}
+        elif m <= 15:
+            alert = {"level": "ambar", "event": next_tier_a,
+                     "text": "Revisar stop, evitar abrir/aumentar posição"}
+    ptax_caution = (
+        now_brt.weekday() < 5
+        and dtime(10, 0) <= now_brt.time() <= dtime(13, 15)
+    )
+    return {
+        "verified": verified,
+        "events": upcoming[:10],
+        "nextTierA": next_tier_a,
+        "alert": alert,
+        "ptaxCaution": ptax_caution,
+    }
+
+
+# ============================================================
+# ESTADO GLOBAL + COLETORES
+# ============================================================
+STATE = {
+    "bias": None,
+    "params": None,
+    "agenda": None,
+    "levels": None,
+    "price": None,
+    "preOpen": None,
+    "extremos": None,
+    "vtc": None,
+    "levelsAll": [],
+    "whatsappLast": None,
+    "updatedAt": None,
+    "quotesError": None,
+}
+BCB_FLAG = {"active": False, "since": None}
+LOCK = threading.Lock()
+_last_score_log = 0.0
+
+
+def log_score(bias):
+    global _last_score_log
+    now = time.time()
+    if now - _last_score_log < 300 or bias is None:
+        return
+    _last_score_log = now
+    try:
+        conn = sqlite3.connect(DATA_DIR / "sischarral.db")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS score_log ("
+            "ts TEXT, score INTEGER, label TEXT, concordance INTEGER, fresh_pct INTEGER)"
+        )
+        conn.execute(
+            "INSERT INTO score_log VALUES (?, ?, ?, ?, ?)",
+            (datetime.now(UTC).isoformat(), bias["score"], bias["label"],
+             bias["concordance"], bias["freshPct"]),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[db] {e}", flush=True)
+
+
+def collector_loop():
+    while True:
+        try:
+            now_brt = datetime.now(BRT)
+            quotes = fetch_quotes()
+            if quotes:
+                bias = compute_bias(quotes, now_brt, BCB_FLAG["active"])
+                log_score(bias)
+                with LOCK:
+                    STATE["bias"] = bias
+                    STATE["updatedAt"] = now_brt.strftime("%d/%m/%Y %H:%M:%S BRT")
+                    STATE["quotesError"] = None
+            else:
+                with LOCK:
+                    STATE["quotesError"] = "sem cotações no momento"
+        except Exception as e:
+            print(f"[collector] {e}", flush=True)
+            with LOCK:
+                STATE["quotesError"] = str(e)
+        time.sleep(25)
+
+
+def params_loop():
+    while True:
+        try:
+            params = atualizar_params_agendados()
+            with LOCK:
+                STATE["params"] = params
+        except Exception as e:
+            print(f"[params] {e}", flush=True)
+        time.sleep(30)
+
+
+def calendar_loop():
+    events, verified = [], False
+    last_fetch = 0.0
+    while True:
+        try:
+            if time.time() - last_fetch > 6 * 3600:
+                events, verified = fetch_calendar()
+                last_fetch = time.time()
+            agenda_now = agenda_state(events, verified, datetime.now(BRT))
+            with LOCK:
+                STATE["agenda"] = agenda_now
+            maybe_news_alert(agenda_now)
+        except Exception as e:
+            print(f"[calendar-loop] {e}", flush=True)
+        time.sleep(60)
+
+
+# ============================================================
+# SERVIDOR HTTP (stdlib)
+# ============================================================
+
+ADMIN_USER = os.environ.get("CHARRAL_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("CHARRAL_ADMIN_PASSWORD", "")
+
+
+def _admin_authorized(handler):
+    """Painel é público; só a aba de configurações exige login admin."""
+    if not ADMIN_PASSWORD:
+        return False
+    header = handler.headers.get("Authorization", "")
+    if not header.startswith("Basic "):
+        return False
+    try:
+        decoded = base64.b64decode(header[6:]).decode("utf-8")
+        user, _, password = decoded.partition(":")
+    except Exception:
+        return False
+    return hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(
+        password, ADMIN_PASSWORD
+    )
+
+
+def _require_admin(handler):
+    if _admin_authorized(handler):
+        return True
+    body = json.dumps(
+        {"ok": False, "error": "Login de administrador necessário"}
+    ).encode("utf-8")
+    handler.send_response(401)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+    return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, obj, status=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            index = STATIC_DIR / "index.html"
+            if index.exists():
+                body = index.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self._json({"error": "index.html ausente"}, 500)
+        elif self.path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js"):
+            name = self.path.lstrip("/")
+            file_path = STATIC_DIR / name
+            if file_path.exists():
+                body = file_path.read_bytes()
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type",
+                    "application/manifest+json" if name.endswith(".json")
+                    else "application/javascript" if name.endswith(".js")
+                    else "image/svg+xml",
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self._json({"error": "not found"}, 404)
+        elif self.path == "/health":
+            self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
+        elif self.path.startswith("/api/backtest-novembro"):
+            # Parâmetros históricos de novembro/2026 para o robô de
+            # replay (público, somente leitura, sem segredos).
+            from urllib.parse import parse_qs, urlparse
+            query = parse_qs(urlparse(self.path).query)
+            try:
+                dia_bt = int((query.get("dia") or ["0"])[0])
+                if not 1 <= dia_bt <= 30:
+                    raise ValueError
+            except ValueError:
+                self._json({"ok": False, "erro": "informe ?dia=1..30"}, 400)
+                return
+            resultado_bt = parametros_historicos_novembro(dia_bt)
+            self._json(resultado_bt, 200 if resultado_bt.get("ok") else 502)
+        elif self.path in ("/api/parametros.json", "/api/parametros"):
+            # API pública e somente leitura para o .bat compartilhável:
+            # só os parâmetros do indicador, sem viés, níveis, agenda,
+            # configurações ou qualquer segredo. Sem chave nem sessão.
+            with LOCK:
+                params = STATE.get("params") or {}
+                vtc = STATE.get("vtc") or {}
+            valores = {item.get("key"): item.get("value")
+                       for item in params.get("items") or []}
+            dxy_final = bool(params.get("dxyFinal"))
+            operacao_iso = params.get("operacaoIso") or ""
+            dia = mes = ano = None
+            try:
+                data_op = datetime.fromisoformat(operacao_iso).date()
+                dia, mes, ano = data_op.day, data_op.month, data_op.year
+            except Exception:
+                pass
+            config = load_config()
+            vtc_fechado = vtc.get("status") == "fechado"
+            vtc_params = None
+            if vtc_fechado:
+                vtc_params = {
+                    "VTC_Ptax": vtc.get("ptax"),
+                    "VTC_FRP0": vtc.get("frp0"),
+                    "VTC_Stress": config.get("vtcStress", 10),
+                    "VTC_DeltaBaixa": config.get("vtcDeltaBaixa", 0.0045),
+                    "VTC_DeltaAlta": config.get("vtcDeltaAlta", 0.005),
+                }
+            self._json({
+                "ok": True,
+                "servico": "Charral - parametros publicos do indicador",
+                "versao": 1,
+                "diaOperacao": params.get("diaOperacao"),
+                "operacaoIso": operacao_iso or None,
+                "dia": dia, "mes": mes, "ano": ano,
+                "atualizadoEm": params.get("atualizadoEm"),
+                "dxyFinal": dxy_final,
+                "dxyColetadoEm": params.get("dxyColetadoEm"),
+                "parametros": {
+                    "DOLAnterior": valores.get("DOLAnterior"),
+                    # Antes das 08:55 o DXY do dia ainda não existe:
+                    # vai nulo para nenhum cliente usar valor provisório.
+                    "DXY0855": valores.get("DXY0855") if dxy_final else None,
+                    "TaxaDI": valores.get("TaxaDI"),
+                    "USDComercial": valores.get("USDComercial"),
+                    "DiasDI": valores.get("DiasDI"),
+                },
+                "vtc": {
+                    "status": vtc.get("status") or "aguardando",
+                    "fechado": vtc_fechado,
+                    "fechaEm": vtc.get("fechaEm") or "10:15 BRT",
+                    "fechadoEm": vtc.get("fechadoEm"),
+                    "parametros": vtc_params,
+                },
+            })
+        elif self.path == "/api/config":
+            if not _require_admin(self):
+                return
+            config = load_config()
+            if not config.get("whatsappApiUrl"):
+                config["whatsappApiUrl"] = WHATSAPP_API_URL
+            self._json({"ok": True, "config": config})
+        elif self.path == "/api/state":
+            with LOCK:
+                snapshot = dict(STATE)
+            snapshot["bcbFlag"] = BCB_FLAG
+            snapshot["config"] = {
+                "approachDistance": load_config().get("approachDistance", 5)
+            }
+            snapshot["touches"] = recent_touches()
+            snapshot["scoreHistory"] = score_history()
+            snapshot["priceHistory"] = price_history()
+            snapshot["nowBrt"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
+            self._json(snapshot)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            payload = json.loads(raw or b"{}")
+        except Exception:
+            payload = {}
+        if self.path == "/api/params/refresh":
+            # Parâmetros são fixos por regra: base às 20h de dia útil,
+            # DXY0855 às 08:55. Sem atualização manual fora de hora.
+            self._json({
+                "ok": False,
+                "error": "Parâmetros fixos: base às 20h de dia útil, DXY0855 às 08:55 BRT.",
+            }, 409)
+        elif self.path == "/api/config":
+            if not _require_admin(self):
+                return
+            config = load_config()
+            if "whatsappApiUrl" in payload:
+                api_url = str(payload.get("whatsappApiUrl") or "").strip()
+                if api_url and not api_url.startswith("https://"):
+                    self._json({"ok": False, "error": "A API precisa começar com https://"}, 400)
+                    return
+                config["whatsappApiUrl"] = api_url
+            destination = str(payload.get("whatsappDestination", "")).strip()
+            if destination:
+                digits = "".join(ch for ch in destination if ch.isdigit())
+                if len(digits) < 10:
+                    self._json({"ok": False, "error": "Destino inválido: informe número com DDI/DDD ou ID do grupo."}, 400)
+                    return
+                config["whatsappDestination"] = destination
+            for key in ("whatsappEnabled", "alertTouch", "alertApproach",
+                        "alertNews", "alertPreOpen"):
+                if key in payload:
+                    config[key] = bool(payload[key])
+            if "approachDistance" in payload:
+                try:
+                    config["approachDistance"] = max(
+                        1, min(50, int(payload["approachDistance"]))
+                    )
+                except Exception:
+                    pass
+            for key in ("vtcStress", "vtcDeltaBaixa", "vtcDeltaAlta"):
+                if key in payload:
+                    try:
+                        config[key] = float(payload[key])
+                    except Exception:
+                        pass
+            if "vtcFrp0Manual" in payload:
+                raw = payload.get("vtcFrp0Manual")
+                if raw in (None, ""):
+                    config["vtcFrp0Manual"] = None
+                else:
+                    try:
+                        config["vtcFrp0Manual"] = float(raw)
+                    except Exception:
+                        pass
+            save_config(config)
+            self._json({"ok": True, "config": config})
+        elif self.path == "/api/config/test-whatsapp":
+            if not _require_admin(self):
+                return
+            ok, detail = send_whatsapp(
+                "✅ CHARRAL conectado — alertas de toque, aproximação, "
+                "notícia 3 estrelas e pré-abertura serão enviados aqui.",
+                "test",
+            )
+            self._json({"ok": ok, "detail": detail}, 200 if ok else 502)
+        elif self.path == "/api/bcb-flag":
+            BCB_FLAG["active"] = bool(payload.get("active"))
+            BCB_FLAG["since"] = (
+                datetime.now(BRT).strftime("%H:%M BRT") if BCB_FLAG["active"] else None
+            )
+            self._json({"ok": True, "bcbFlag": BCB_FLAG})
+        else:
+            self._json({"error": "not found"}, 404)
+
+
+def main():
+    for target in (collector_loop, params_loop, calendar_loop, price_loop):
+        threading.Thread(target=target, daemon=True).start()
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"Charral rodando na porta {PORT}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
