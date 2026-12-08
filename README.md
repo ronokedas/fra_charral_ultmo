@@ -52,3 +52,13 @@ Fontes gratuitas (Yahoo/yfinance, AwesomeAPI, BCB, Mesa do Dólar) não
 são feed de execução — o painel mostra idade dos dados e falha de coleta
 em vez de fingir dado vivo. Pesos do score são hipótese inicial a
 calibrar com o log.
+
+Agenda do dia e juros Brasil (08/12/2026): agenda Forex Factory
+(faireconomy) USD/BRL alto+médio relevante, estrelas ★★★/★★/★,
+base do dia logo cedo, viés por evento com ícone ▲ verde compra
+dólar / ▼ vermelho venda / ◆ âmbar depende — sem dado divulgado
+ou fala de banco central, sempre "depende" com a regra (acima do
+forecast tende a...); seta só vira após actual vs forecast.
+Juros Brasil em destaque: Selic meta BCB SGS 432, CDI anualizado
+SGS 12, Focus Olinda (Selic próxima reunião, IPCA e câmbio do ano).
+Destaque é contexto/carry, não entra no score (sem calibração).

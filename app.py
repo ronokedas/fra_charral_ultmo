@@ -1878,8 +1878,133 @@ TIER_A_KEYWORDS = [
     "retail sales", "ism manufacturing", "ism services",
     "advance gdp", "prelim gdp",
     "copom", "ipca", "selic", "focus", "gdp", "pib",
+    "igp-m", "igpm", "ibc-br", "current account", "trade balance",
+    "unemployment claims", "jobless claims", "durable goods",
+    "consumer confidence", "michigan", "jolts", "adp",
+    "fed ", "federal reserve", "treasury", "auction",
+    "bcb", "central bank", "inflation expectations",
 ]
 CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+
+
+# Viés esperado do evento para o DÓLAR (compra = dólar sobe).
+# Sem dado divulgado, quase tudo é "depende": a seta só vira
+# compra/venda quando actual sai vs forecast, pela regra abaixo.
+# EUA forte (CPI/payroll/PIB/vendas acima) -> juros/DXY sobem ->
+# compra dólar. Desemprego EUA acima -> vende. Brasil: IPCA/Selic
+# acima -> carry/juro real sobe -> vende dólar; atividade BRL
+# forte -> vende; fraca -> compra. Fala de banco central: depende
+# do tom, nunca inventar.
+_INVERSO_USD = ("unemployment", "jobless claims", "initial claims")
+_FALA = ("speech", "speaks", "press conference", "testif", "statement",
+         "minutes", "ata ", "relatório", "report")
+
+def _num(v):
+    try:
+        return float(str(v).replace("%", "").replace("K", "e3")
+                     .replace("M", "e6").replace(",", ".").strip())
+    except Exception:
+        return None
+
+def vies_evento(title, country, forecast, actual):
+    t = title.lower()
+    if any(k in t for k in _FALA) or "copom" in t or "fomc" in t \
+            or "federal funds" in t or "selic" in t:
+        return {"vies": "depende", "icone": "◆", "cor": "ambar",
+                "rotulo": "depende do tom/decisão",
+                "regra": "hawkish (juros altos por mais tempo) tende a "
+                         + ("comprar dólar" if country == "USD"
+                            else "vender dólar (carry)")}
+    f, a = _num(forecast), _num(actual)
+    # direção se vier ACIMA do forecast
+    if country == "USD":
+        acima_compra = not any(k in t for k in _INVERSO_USD)
+    else:  # BRL: inflação/atividade forte valoriza o real
+        acima_compra = False
+    regra = ("acima do forecast tende a comprar dólar; abaixo, vender"
+             if acima_compra else
+             "acima do forecast tende a vender dólar; abaixo, comprar")
+    if f is None or a is None or a == f:
+        return {"vies": "depende", "icone": "◆", "cor": "ambar",
+                "rotulo": "depende do dado", "regra": regra}
+    compra = (a > f) == acima_compra
+    return {"vies": "compra" if compra else "venda",
+            "icone": "▲" if compra else "▼",
+            "cor": "verde" if compra else "vermelho",
+            "rotulo": "viés comprador de dólar" if compra
+                      else "viés vendedor de dólar",
+            "regra": f"saiu {actual} vs forecast {forecast} — " + regra}
+
+def fetch_juros_brasil():
+    """Selic meta (SGS 432), CDI anualizado (SGS 12) e Focus
+    (Olinda): Selic próxima reunião + IPCA/Câmbio ano corrente.
+    Fonte pública BCB sem chave; falha vira campo vazio rotulado."""
+    out = {"fonte": "BCB SGS + Focus (Olinda)", "ok": False}
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/"
+            "ultimos/1?formato=json", timeout=15, headers=HEADERS)
+        d = r.json()
+        if d:
+            out["selicMeta"] = float(d[-1]["valor"])
+            out["selicData"] = d[-1]["data"]
+    except Exception as e:
+        out["erroSelic"] = str(e)[:100]
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/"
+            "ultimos/1?formato=json", timeout=15, headers=HEADERS)
+        d = r.json()
+        if d:
+            diaria = float(d[-1]["valor"]) / 100
+            out["cdiAnual"] = round(((1 + diaria) ** 252 - 1) * 100, 3)
+    except Exception:
+        pass
+    try:
+        base = ("https://olinda.bcb.gov.br/olinda/servico/Expectativas/"
+                "versao/v1/odata/")
+        # Olinda não aceita espaço como "+" (requests params): URL manual
+        r = requests.get(base + "ExpectativasMercadoSelic?"
+                         "$filter=baseCalculo%20eq%200&$orderby=Data%20desc"
+                         "&$top=30&$format=json",
+                         timeout=20, headers=HEADERS)
+        vals = r.json().get("value") or []
+        if vals:
+            ultima = vals[0]["Data"]
+            reunioes = [v for v in vals if v["Data"] == ultima]
+            def _ord_reuniao(v):
+                try:
+                    n, ano_r = (v.get("Reuniao") or "R9/9999")[1:].split("/")
+                    return (int(ano_r), int(n))
+                except Exception:
+                    return (9999, 9)
+            reunioes = [v for v in reunioes
+                        if _ord_reuniao(v)[0] >= datetime.now(BRT).year]
+            reunioes.sort(key=_ord_reuniao)
+            out["focusData"] = ultima
+            out["focusSelicProxima"] = {
+                "reuniao": reunioes[0].get("Reuniao"),
+                "mediana": reunioes[0].get("Mediana")}
+        ano = str(datetime.now(BRT).year)
+        for ind, chave in (("IPCA", "focusIpca"), ("Câmbio", "focusCambio")):
+            from urllib.parse import quote
+            filtro = quote(f"Indicador eq '{ind}' and baseCalculo eq 0 "
+                           f"and DataReferencia eq '{ano}'")
+            r = requests.get(base + "ExpectativasMercadoAnuais?"
+                             f"$filter={filtro}&$orderby=Data%20desc"
+                             "&$top=1&$format=json",
+                             timeout=20, headers=HEADERS)
+            vals = r.json().get("value") or []
+            if vals:
+                out[chave] = {"mediana": vals[0].get("Mediana"),
+                              "ano": ano, "data": vals[0].get("Data")}
+    except Exception as e:
+        out["erroFocus"] = str(e)[:100]
+    out["ok"] = "selicMeta" in out
+    out["leitura"] = ("Juro Brasil alto/subindo = carry a favor do real "
+                      "(pressão vendedora no dólar); queda de Selic "
+                      "esperada reduz esse suporte.")
+    return out
 
 
 def fetch_calendar():
@@ -1905,7 +2030,10 @@ def fetch_calendar():
             is_tier_a = impact.lower() == "high" and any(
                 k in title.lower() for k in TIER_A_KEYWORDS
             )
-            if impact.lower() != "high" and not is_tier_a:
+            relevante = any(k in title.lower() for k in TIER_A_KEYWORDS)
+            if impact.lower() not in ("high", "medium"):
+                continue
+            if impact.lower() == "medium" and not relevante:
                 continue
             try:
                 dt = datetime.fromisoformat(
@@ -1918,7 +2046,10 @@ def fetch_calendar():
             events.append({
                 "title": title,
                 "country": country,
-                "impact": "ALTO" if impact.lower() == "high" else impact.upper(),
+                "impact": "ALTO" if impact.lower() == "high" else "MÉDIO",
+                "estrelas": 3 if is_tier_a else 2 if impact.lower() == "high" else 1,
+                **vies_evento(title, country, ev.get("forecast"),
+                              ev.get("actual")),
                 "tierA": bool(is_tier_a),
                 "timeUtc": dt.astimezone(UTC).isoformat(),
                 "timeBrt": dt.astimezone(BRT).strftime("%d/%m %H:%M"),
@@ -2160,8 +2291,26 @@ def agenda_state(events, verified, now_brt):
         now_brt.weekday() < 5
         and dtime(10, 0) <= now_brt.time() <= dtime(13, 15)
     )
+    hoje = now_brt.date()
+    do_dia = [e for e in upcoming
+              if datetime.fromisoformat(e["timeUtc"]).astimezone(BRT).date() == hoje]
+    tier_dia = [e for e in do_dia if e["tierA"]]
+    if tier_dia:
+        base = (f"Base do dia: {len(tier_dia)} evento(s) 3 estrelas hoje; "
+                f"primeiro {tier_dia[0]['timeBrt'][6:]} BRT "
+                f"{tier_dia[0]['title']} ({tier_dia[0]['country']}) — "
+                f"{tier_dia[0].get('rotulo', 'depende')}. "
+                "Janela de volatilidade perto do horário; viés do "
+                "painel fica suspenso no alerta.")
+    elif do_dia:
+        base = (f"Base do dia: sem evento 3 estrelas restante hoje; "
+                f"{len(do_dia)} evento(s) relevante(s) na agenda.")
+    else:
+        base = "Base do dia: nenhum evento relevante restante hoje."
     return {
         "verified": verified,
+        "baseDoDia": base,
+        "eventosHoje": do_dia[:12],
         "events": upcoming[:10],
         "nextTierA": next_tier_a,
         "alert": alert,
@@ -2250,12 +2399,17 @@ def params_loop():
 def calendar_loop():
     events, verified = [], False
     last_fetch = 0.0
+    juros_br, last_juros = None, 0.0
     while True:
         try:
-            if time.time() - last_fetch > 6 * 3600:
+            if time.time() - last_fetch > 3600:
                 events, verified = fetch_calendar()
                 last_fetch = time.time()
+            if time.time() - last_juros > 3600:
+                juros_br = fetch_juros_brasil()
+                last_juros = time.time()
             agenda_now = agenda_state(events, verified, datetime.now(BRT))
+            agenda_now["jurosBrasil"] = juros_br
             with LOCK:
                 STATE["agenda"] = agenda_now
             maybe_news_alert(agenda_now)

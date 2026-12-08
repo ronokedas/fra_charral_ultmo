@@ -405,7 +405,9 @@
     </section>
 
     <section class="card" id="agendaCard">
-      <div class="section-title">AGENDA — ALERTA 15 MINUTOS ANTES</div>
+      <div class="section-title">AGENDA DO DIA — O QUE PODE ABALAR O DÓLAR · ALERTA 15 MIN ANTES</div>
+      <div id="agendaBase" class="sub" style="margin:4px 0"></div>
+      <div id="jurosBrasil" style="margin:8px 0"></div>
       <div class="agenda-big" id="agendaBig">Carregando agenda…</div>
       <div id="agendaList"></div>
     </section>
@@ -638,14 +640,29 @@ function renderAgenda(a){
     pill.textContent = `PRÓXIMO EVENTO 3 ESTRELAS EM ${when}`;
   } else pill.style.display = "none";
 
-  $("agendaList").innerHTML = (a.events||[]).slice(0,8).map(ev => `
+  $("agendaBase").textContent = a.baseDoDia || "";
+  const jb = a.jurosBrasil;
+  $("jurosBrasil").innerHTML = jb && jb.ok ? `
+    <div class="event" style="border-left:3px solid var(--green);padding-left:8px">
+      <span><b>JUROS BRASIL</b> · Selic meta <b>${String(jb.selicMeta).replace(".",",")}%</b>
+      ${jb.cdiAnual ? `· CDI <b>${String(jb.cdiAnual).replace(".",",")}% a.a.</b>` : ""}
+      ${jb.focusSelicProxima ? `· Focus próxima reunião (${jb.focusSelicProxima.reuniao}): <b>${String(jb.focusSelicProxima.mediana).replace(".",",")}%</b>` : ""}
+      ${jb.focusIpca ? `· Focus IPCA ${jb.focusIpca.ano}: <b>${String(jb.focusIpca.mediana).replace(".",",")}%</b>` : ""}
+      ${jb.focusCambio ? `· Focus câmbio ${jb.focusCambio.ano}: <b>R$ ${String(jb.focusCambio.mediana).replace(".",",")}</b>` : ""}
+      </span>
+      <span style="color:var(--muted)">${jb.leitura||""} Fonte: ${jb.fonte}.</span>
+    </div>` : `<div class="event">Juros Brasil: fonte BCB sem resposta agora.</div>`;
+  const corVies = {verde:"var(--green)",vermelho:"var(--red)",ambar:"var(--amber)"};
+  const lista = (a.eventosHoje && a.eventosHoje.length ? a.eventosHoje : (a.events||[]).slice(0,8));
+  $("agendaList").innerHTML = lista.map(ev => `
     <div class="event">
       <span class="when">${ev.timeBrt} BRT</span>
-      <span class="stars">${ev.tierA ? "★★★" : "★★"}</span>
+      <span class="stars">${"★".repeat(ev.estrelas|| (ev.tierA?3:2))}</span>
+      <span style="color:${corVies[ev.cor]||"var(--amber)"};font-weight:900" title="${ev.regra||""}">${ev.icone||"◆"} ${ev.rotulo||"depende do dado"}</span>
       <span><b>${ev.country}</b> ${ev.title}</span>
-      <span style="color:var(--muted)">forecast ${ev.forecast} · anterior ${ev.previous} · atual ${ev.actual}</span>
+      <span style="color:var(--muted)">forecast ${ev.forecast} · anterior ${ev.previous} · atual ${ev.actual} · ${ev.regra||""}</span>
     </div>`).join("") ||
-    `<div class="event">Sem eventos de alto impacto na janela.</div>`;
+    `<div class="event">Sem eventos relevantes na janela.</div>`;
 }
 
 
