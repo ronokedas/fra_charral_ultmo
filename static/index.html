@@ -799,6 +799,9 @@ function checkTouch(price, rawLevels){
   const levels = adjustedLevels(rawLevels);
   const now = price && price.estimadoWdo;
   if(!levels || !now) return;
+  // Regra: alerta de toque só em nível FINAL. Provisório (DXY do
+  // último pregão) nunca fala/notifica — espelha o servidor.
+  if(levels.provisorio){ lastPrice = now; return; }
   LEVEL_DEFS.forEach(def => {
     const value = levels[def.key];
     if(value === null) return;
