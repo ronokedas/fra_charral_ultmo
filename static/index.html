@@ -22,7 +22,7 @@
   body{margin:0;background:var(--bg);color:var(--text);
     font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
   .layout{display:flex;min-height:100vh}
-  aside{width:210px;flex:0 0 210px;border-right:1px solid var(--border);
+  aside{display:none;width:210px;flex:0 0 210px;border-right:1px solid var(--border);
     padding:18px 14px;background:#04090f}
   .logo{font-size:26px;font-weight:800;letter-spacing:.5px}
   a.logo{display:block;color:inherit;text-decoration:none;cursor:pointer}
@@ -35,7 +35,7 @@
     text-decoration:none;margin-bottom:4px;font-weight:600}
   nav a.active{background:linear-gradient(90deg,#3a2c05,#1c1605);color:var(--gold2);
     border-left:3px solid var(--gold)}
-  main{flex:1;padding:18px 26px 30px;min-width:0}
+  main{flex:1;padding:12px 20px 24px;min-width:0}
   .topbar{display:flex;justify-content:flex-end;gap:10px;align-items:center;flex-wrap:wrap}
   .pill{border:1px solid var(--border);background:var(--panel);border-radius:9px;
     padding:8px 14px;font-size:13px;font-weight:700}
@@ -52,16 +52,16 @@
   .sub{color:var(--muted);margin:0 0 16px}
   .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;
     padding:18px 20px;margin-bottom:16px}
-  /* card de viés */
-  #biasCard{border-width:2px}
-  #biasCard.pos{background:linear-gradient(120deg,#06351c,#071a10);border-color:var(--green)}
-  #biasCard.neg{background:linear-gradient(120deg,#2a0d10,#140a10);border-color:var(--red)}
-  #biasCard.neu{background:linear-gradient(120deg,#2a2105,#141005);border-color:var(--amber)}
+  /* card de viés (v2: bloco interno do card unificado) */
+  .bias-inner{border-radius:12px;padding:14px 16px;margin-top:12px}
+  .bias-inner.pos{background:linear-gradient(120deg,#06351c,#071a10)}
+  .bias-inner.neg{background:linear-gradient(120deg,#2a0d10,#140a10)}
+  .bias-inner.neu{background:linear-gradient(120deg,#2a2105,#141005)}
   .bias-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-  .bias-label{font-size:40px;font-weight:900;line-height:1.05}
-  .bias-score{font-size:40px;font-weight:900}
+  .bias-label{font-size:32px;font-weight:900;line-height:1.05}
+  .bias-score{font-size:32px;font-weight:900}
   .bias-meta{color:var(--muted);font-size:14px;margin-top:6px}
-  .bar{position:relative;height:14px;border-radius:8px;margin:18px 0 6px;
+  .bar{position:relative;height:14px;border-radius:8px;margin:14px 0 6px;
     background:linear-gradient(90deg,var(--red),#334155 50%,var(--green))}
   .marker{position:absolute;top:-5px;width:4px;height:24px;background:#fff;
     border-radius:2px;transform:translateX(-50%);box-shadow:0 0 8px #000;
@@ -69,16 +69,15 @@
   .bar-labels{display:flex;justify-content:space-between;font-size:12px;font-weight:800}
   .reasons{display:flex;gap:40px;flex-wrap:wrap;margin-top:12px;font-size:15px}
   .reasons b{display:block;margin-bottom:4px}
-  .risk{color:var(--muted);font-size:12.5px;margin-top:14px}
-  /* parâmetros */
+  .risk{color:var(--muted);font-size:12.5px;margin-top:14px}  /* parâmetros */
   .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
   .section-title{font-size:20px;font-weight:900;letter-spacing:.4px}
   .section-title::before{content:"";display:inline-block;width:4px;height:20px;
     background:var(--gold);margin-right:10px;vertical-align:-3px;border-radius:2px}
   .params{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-top:14px}
   .param{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:16px}
-  .param .name{color:var(--muted);font-weight:700}
-  .param .value{font-size:42px;font-weight:900;margin:10px 0 2px}
+  .param .name{color:var(--muted);font-weight:700;padding-right:36px}
+  .param .value{font-size:34px;font-weight:900;margin:8px 0 2px}
   .param .src{color:var(--muted);font-size:13px;margin-bottom:14px}
   .badge{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;
     padding:3px 8px;background:var(--green-bg);color:#4ade80;margin-left:8px;vertical-align:middle}
@@ -86,6 +85,11 @@
   .copy{width:100%;background:transparent;border:1px solid #6b520d;color:var(--gold2);
     border-radius:8px;padding:10px;font-weight:800}
   .copy:hover{background:#241b04}
+  .param{position:relative}
+  .copy-ic{position:absolute;top:10px;right:10px;width:32px;height:32px;
+    background:var(--panel);border:1px solid var(--border);color:var(--muted);
+    border-radius:8px;font-size:15px;line-height:1;padding:0}
+  .copy-ic:hover{border-color:var(--gold);color:var(--gold2)}
   .checks{display:flex;gap:28px;flex-wrap:wrap;align-items:center;margin-top:14px;color:#c7d5e4}
   .copy-all{background:var(--gold);color:#171106;border:none;border-radius:9px;
     padding:13px 22px;font-weight:900;margin-left:auto}
@@ -109,18 +113,20 @@
   .tag.sell{background:var(--red-bg);color:#fca5a5}
   .tag.flat{background:#1e293b;color:var(--muted)}
   .stale{opacity:.45}
-  /* destaque Europa x USD/MXN */
-  .pair-card{border:2px solid var(--amber);border-radius:14px;padding:18px 20px;
-    margin-bottom:16px;background:linear-gradient(120deg,#2a2105,#141005)}
-  .pair-card.vendedora{border-color:var(--red);background:linear-gradient(120deg,#2a0d10,#140a10)}
-  .pair-card.compradora{border-color:var(--green);background:linear-gradient(120deg,#06351c,#071a10)}
-  .pair-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-  .pair-label{font-size:40px;font-weight:900;line-height:1.1}
-  .pair-score{font-size:40px;font-weight:900}
-  .pair-values{display:flex;gap:36px;flex-wrap:wrap;margin-top:12px;font-size:15px}
-  .pair-values b{font-size:20px}
-  .pair-explain{color:var(--muted);margin-top:12px;font-size:12.5px}
-  /* agenda */
+  /* destaque Europa x USD/MXN (v2: linha compacta dentro do card de viés) */
+  .pair-card{padding:4px 2px 0}
+  .pair-row{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+  .pair-side{display:flex;flex-direction:column;gap:2px;font-size:15px}
+  .pair-side.right{text-align:right;align-items:flex-end}
+  .pair-side-name{color:var(--muted);font-weight:700}
+  .pair-side b{font-size:22px}
+  .pair-side-word{font-weight:800;font-size:15px}
+  .pair-mid{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
+  .pair-mid-label{font-size:19px;font-weight:900;letter-spacing:.3px}
+  .pair-mid-score{color:var(--muted);font-weight:700;font-size:14px}
+  .pair-card.vendedora .pair-mid-label{color:#f87171}
+  .pair-card.compradora .pair-mid-label{color:#4ade80}
+  .pair-explain{color:var(--muted);margin-top:10px;font-size:12.5px}  /* agenda */
   #agendaCard.amber{background:linear-gradient(120deg,#3a2a05,#171106);border-color:var(--amber)}
   #agendaCard.red{background:linear-gradient(120deg,#3d0d12,#170a0c);border-color:var(--red)}
   .agenda-big{font-size:24px;font-weight:900;margin:6px 0}
@@ -216,7 +222,10 @@
     .ajuste-input{font-size:16px;min-height:44px}
     input[type="checkbox"]{width:20px;height:20px;vertical-align:-4px}
     #scoreCanvas{height:90px}
-    #priceCanvas{height:280px !important}
+    .v2-top,.v2-main{display:block}
+    .brand{font-size:22px}
+    .brand-sub{font-size:14px}
+    #priceChart{height:280px !important}
     .touch-row{gap:6px 12px;font-size:13.5px}
   }
   @media(max-width:420px){
@@ -225,6 +234,48 @@
     .level .lvalue{font-size:25px}
     .bias-label{font-size:27px}
     .bias-score{font-size:27px}
+  }
+
+  /* ===== LAYOUT v2 — uma tela em desktop ===== */
+  .brand-row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+  .brand{font-size:30px;font-weight:900;letter-spacing:.5px}
+  .brand-gem{color:var(--gold)}
+  .brand-sub{color:var(--muted);font-size:20px;font-weight:700;letter-spacing:0}
+  .v2-top{display:grid;grid-template-columns:1fr 430px;gap:14px;margin-bottom:14px}
+  .v2-top>.card,.v2-main>.card,.v2-side>.card{margin-bottom:0}
+  .v2-bias{padding:16px 20px}
+  .v2-main{display:grid;grid-template-columns:1.12fr 1fr;gap:14px;margin-bottom:14px;align-items:start}
+  .v2-side{display:flex;flex-direction:column;gap:14px}
+  #confluencias .groups{display:block;margin-top:12px}
+  #confluencias .group{margin-bottom:10px}
+  #confluencias .group:last-child{margin-bottom:0}
+  .group-sum{cursor:pointer;user-select:none}
+  .group-sum:hover{color:var(--gold2)}
+  .group-chevron{display:inline-block;width:20px;color:var(--gold2)}
+  .group-detail{margin-top:4px}
+  .extremos-mini{background:var(--panel2);border:1px solid var(--border);border-radius:10px;
+    padding:10px 12px;margin-top:12px;font-size:13.5px;color:var(--muted)}
+  .extremos-mini b{color:var(--text);font-variant-numeric:tabular-nums}
+  .levels-detail{margin-top:12px}
+  .levels-detail summary{cursor:pointer;font-weight:800;font-size:13.5px;color:var(--gold2)}
+  .levels-detail .levels{margin-top:12px}
+  details.card summary{cursor:pointer}
+  .pano-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+  .pano-item{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px}
+  .pano-item b{display:block;margin-bottom:4px;font-size:13.5px}
+  .pano-item span{color:var(--muted);line-height:1.45}
+  .pano-btns{display:flex;gap:10px;margin-top:12px}
+  .mini-btn{border-radius:999px}
+  .pano-detail{background:var(--panel2);border:1px solid var(--border);border-radius:10px;
+    padding:10px 12px;margin-top:10px;font-size:13.5px;color:var(--muted)}
+  .pano-detail b{color:var(--text)}
+  @media(max-width:1400px){
+    .v2-top{grid-template-columns:1fr 380px}
+    .brand{font-size:25px}
+    .brand-sub{font-size:17px}
+  }
+  @media(max-width:1100px){
+    .v2-top,.v2-main{grid-template-columns:1fr}
   }
 
   /* ===== MOBILE APP ===== */
@@ -276,6 +327,8 @@
       <span class="ms-price" id="msPrice">WDO est. —</span>
       <span class="ms-near" id="msNear">nível mais perto —</span>
     </div>
+    <div class="brand-row">
+      <div class="brand"><span class="brand-gem">◆</span> CHARRAL <span class="brand-sub">— Central de Operações WDO</span></div>
     <div class="topbar">
       <span class="pill" id="clock">— BRT</span>
       <span class="pill" id="connPill"><span class="dot"></span>DADOS CONECTADOS</span>
@@ -284,14 +337,13 @@
       <button class="btn" id="wakeBtn" title="Manter a tela do celular acesa">☀ Tela acesa</button>
       <button class="btn" id="bcbBtn" title="Suspender o viés se o BCB intervir">BCB atuou</button>
     </div>
+    </div>
 
-    <p class="kicker" style="margin-top:14px">CENTRAL DE OPERAÇÕES WDO</p>
-    <h1>Visão operacional</h1>
-    <p class="sub">Europa × México e viés geral no topo. Toque na marcação avisa no WhatsApp.</p>
-
+    <div class="v2-top">
+    <div class="card v2-bias" id="biasWrap">
+      <div class="kicker">VIÉS DO DIA — Europa × México</div>
     <div id="pairCard"></div>
-    <section class="card neu" id="biasCard">
-      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
+    <div id="biasCard">      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
       <div class="bias-head">
         <div>
           <div class="bias-label" id="biasLabel">CARREGANDO…</div>
@@ -306,8 +358,33 @@
         <div><b>Contra:</b><span id="againstList">—</span></div>
       </div>
       <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
+    </div>
+    </div>
+    <section class="card" id="niveis">
+      <div class="section-head">
+        <div>
+          <div class="section-title">NÍVEIS DO INDICADOR — CHARRAL FRAJOLA</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <label style="color:var(--muted);font-weight:700">Ajuste F10
+            <input class="ajuste-input" id="ajusteF10" type="number" min="0" step="1" value="24">
+          </label>
+          <button class="btn" id="voiceTouchBtn">🔇 Voz de toque desligada</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:34px;flex-wrap:wrap;align-items:baseline;margin-top:12px">
+        <span>Preço estimado WDO <span class="price-now" id="priceNow">—</span></span>
+        <span class="sub" style="margin:0" id="priceDetail">coletando preço…</span>
+      </div>
+      <div class="extremos-mini" id="extremosMini">Extremos (D-1): carregando…</div>
+      <details class="levels-detail">
+        <summary>Níveis detalhados — paridade, extremos e VTC (também como linhas no gráfico)</summary>
+        <div class="levels" id="levelsGrid"></div>
+        <div class="risk" id="levelsNote"></div>
+        <div class="risk" id="touchLog"></div>
+      </details>
     </section>
-
+    </div>
     <section class="card" id="preOpenCard" style="display:none;border-color:var(--gold)">
       <div class="section-head">
         <div class="section-title">RESUMO DE PRÉ-ABERTURA</div>
@@ -334,50 +411,19 @@
       </div>
     </section>
 
-    <section class="card" id="niveis">
-      <div class="section-head">
-        <div>
-          <div class="section-title">NÍVEIS DO INDICADOR — CHARRAL FRAJOLA</div>
-          <div class="sub" style="margin:4px 0 0">Mesmas fórmulas do Profit Pro. O sistema só avisa o toque na linha — o gatilho de entrada é no Profit.</div>
-        </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <label style="color:var(--muted);font-weight:700">Ajuste F10
-            <input class="ajuste-input" id="ajusteF10" type="number" min="0" step="1" value="24">
-          </label>
-          <button class="btn" id="voiceTouchBtn">🔇 Voz de toque desligada</button>
-        </div>
-      </div>
-      <div style="display:flex;gap:34px;flex-wrap:wrap;align-items:baseline;margin-top:12px">
-        <span>Preço estimado WDO <span class="price-now" id="priceNow">—</span></span>
-        <span class="sub" style="margin:0" id="priceDetail">coletando preço…</span>
-      </div>
-      <div class="levels" id="levelsGrid"></div>
-      <div class="risk" id="levelsNote"></div>
-      <div class="risk" id="touchLog"></div>
-    </section>
+    <!-- v2: seção Níveis movida para o topo, dentro de .v2-top -->
 
 
-    <section class="card" id="extremos">
-      <div class="section-head">
-        <div>
-          <div class="section-title">EXTREMOS DO DIA ANTERIOR</div>
-          <p class="sub" style="margin:4px 0 0" id="extremosSub">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</p>
-        </div>
-      </div>
-      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr)"></div>
-    </section>
+    <details class="card" id="extremos">
+      <summary><span class="section-title">EXTREMOS DO DIA ANTERIOR — detalhes</span> <span class="sub" id="extremosSub" style="margin:0 0 0 10px">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</span></summary>
+      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr);margin-top:12px"></div>
+    </details>
+    <details class="card" id="vtc">
+      <summary><span class="section-title">VTC — VOLATILIDADE PÓS-PTAX — detalhes</span> <span class="sub" id="vtcSub" style="margin:0 0 0 10px">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</span></summary>
+      <div class="levels" id="vtcGrid" style="margin-top:12px"></div>
+    </details>
 
-    <section class="card" id="vtc">
-      <div class="section-head">
-        <div>
-          <div class="section-title">VTC — VOLATILIDADE PÓS-PTAX</div>
-          <p class="sub" style="margin:4px 0 0" id="vtcSub">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</p>
-        </div>
-      </div>
-      <div class="levels" id="vtcGrid"></div>
-    </section>
-
-
+    <div class="v2-main">
     <section class="card" id="grafico">
       <div class="section-head">
         <div>
@@ -395,14 +441,27 @@
         </div>
       </div>
       <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
-      <div id="priceChart" style="width:100%;height:430px;margin-top:6px"></div>
+      <div id="priceChart" style="width:100%;height:340px;margin-top:6px"></div>
     </section>
+    <div class="v2-side">
 
     <section class="card" id="confluencias">
       <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
-      <p class="sub" style="margin:4px 0 0">Pressão sobre o dólar (WDO). Peso e contribuição de cada sinal no score.</p>
+      <p class="sub" style="margin:4px 0 0">Toque no grupo para expandir os sinais. Peso e contribuição de cada sinal no score.</p>
       <div class="groups" id="groupsGrid"></div>
     </section>
+    <section class="card" id="panorama">
+      <div class="section-title">PANORAMA GLOBAL</div>
+      <div class="pano-grid" id="panoramaGrid"></div>
+      <div class="pano-btns">
+        <button class="btn mini-btn" id="spBtn" aria-expanded="false">↗ SP Futuro ▾</button>
+        <button class="btn mini-btn" id="nqBtn" aria-expanded="false">↗ Nasdaq ▾</button>
+      </div>
+      <div class="pano-detail" id="spDetail" hidden></div>
+      <div class="pano-detail" id="nqDetail" hidden></div>
+    </section>
+    </div>
+    </div>
 
     <section class="card" id="agendaCard">
       <div class="section-title">AGENDA DO DIA — O QUE PODE ABALAR O DÓLAR · ALERTA 15 MIN ANTES</div>
@@ -482,6 +541,7 @@ let levelAlerts = JSON.parse(localStorage.getItem("charralLevelAlerts") ||
   '{"maxima":true,"minima":true,"precoJusto":true,"abertura":false}');
 let ajusteF10 = Number(localStorage.getItem("charralAjusteF10") || 24);
 let lastPrice = null;
+const openGroups = new Set();
 const touchState = {};
 
 function fmt(v, dec=2){
@@ -527,7 +587,7 @@ function renderBias(b, agenda){
   else if(agenda && agenda.alert && agenda.alert.level !== "ambar"){
     label = "VIÉS SUSPENSO — NOTÍCIA"; cls = "neu";
   }
-  card.className = "card " + cls;
+  card.className = "bias-inner " + cls;
   $("biasLabel").textContent = label;
   $("biasScore").textContent = (b.score > 0 ? "+" : "") + b.score + " / 100";
   $("biasMarker").style.left = ((b.score + 100) / 2) + "%";
@@ -542,35 +602,43 @@ function renderBias(b, agenda){
   if(pair){
     const arrow = v => v > 0 ? "▲" : (v < 0 ? "▼" : "■");
     const cls = v => v > 0 ? "up" : (v < 0 ? "down" : "");
+    const euWord = pair.europeChange > 0 ? "Comprada" : (pair.europeChange < 0 ? "Vendida" : "Neutra");
+    const mxWord = pair.mxnChange < 0 ? "Vendido" : (pair.mxnChange > 0 ? "Comprado" : "Neutro");
     $("pairCard").innerHTML = `
     <div class="pair-card ${pair.state}">
-      <div class="kicker">DESTAQUE — EUROPA × USD/MXN</div>
-      <div class="pair-head">
-        <div class="pair-label">${pair.label}</div>
-        <div class="pair-score">${pair.score > 0 ? "+" : ""}${pair.score} / 100</div>
+      <div class="pair-row">
+        <div class="pair-side"><span class="pair-side-name">Europa</span><b class="${cls(pair.europeChange)}">${arrow(pair.europeChange)} ${pair.europeChange > 0 ? "+" : ""}${fmt(pair.europeChange)}%</b><span class="pair-side-word ${cls(pair.europeChange)}">${euWord}</span></div>
+        <div class="pair-mid"><span class="pair-mid-label">${pair.label}</span><span class="pair-mid-score">par ${pair.score > 0 ? "+" : ""}${pair.score} / 100</span></div>
+        <div class="pair-side right"><span class="pair-side-name">México</span><b class="${cls(pair.mxnChange)}">${arrow(pair.mxnChange)} ${pair.mxnChange > 0 ? "+" : ""}${fmt(pair.mxnChange)}%</b><span class="pair-side-word ${cls(pair.mxnChange)}">${mxWord}</span></div>
       </div>
-      <div class="bar"><div class="marker" style="left:${(pair.score + 100) / 2}%"></div></div>
-      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
-      <div class="pair-values">
-        <span>Europa (Euro Stoxx + DAX) <b class="${cls(pair.europeChange)}">${arrow(pair.europeChange)} ${pair.europeChange > 0 ? "+" : ""}${fmt(pair.europeChange)}%</b></span>
-        <span>USD/MXN <b class="${cls(pair.mxnChange)}">${arrow(pair.mxnChange)} ${pair.mxnChange > 0 ? "+" : ""}${fmt(pair.mxnChange)}%</b></span>
-        ${pair.europeActive ? "" : `<span style="color:var(--muted)">Europa fechada — leitura do par encerrada por hoje</span>`}
-      </div>
+      ${pair.europeActive ? "" : `<div style="color:var(--muted);font-size:13px">Europa fechada — leitura do par encerrada por hoje</div>`}
       <div class="pair-explain">${pair.explain}</div>
     </div>`;
   }
-
   const groups = {};
   b.signals.forEach(s => { (groups[s.group] = groups[s.group] || []).push(s); });
   const gscore = {};
   (b.groups||[]).forEach(g => gscore[g.name] = g.score);
-  $("groupsGrid").innerHTML = Object.entries(groups).map(([g, rows]) => {
+  const GROUP_ORDER = ["Emergentes","Commodities","Câmbio global","Juros EUA","Risco"];
+  const ordered = Object.entries(groups).sort((a,c) => {
+    const ia = GROUP_ORDER.indexOf(a[0]), ic = GROUP_ORDER.indexOf(c[0]);
+    return (ia < 0 ? 99 : ia) - (ic < 0 ? 99 : ic);
+  });
+  $("groupsGrid").innerHTML = ordered.map(([g, rows]) => {
     const gs = gscore[g] ?? 0;
+    const nBuy = rows.filter(s => s.contribution > 0.05).length;
+    const nSell = rows.filter(s => s.contribution < -0.05).length;
+    const maj = nSell > nBuy ? "baixa" : (nBuy > nSell ? "alta" : "misto");
+    const summary = nSell === nBuy ? `${g} — ${nSell} vs ${nBuy} · misto`
+      : `${g} — ${Math.max(nSell,nBuy)} vs ${Math.min(nSell,nBuy)} ${maj}`;
     const biasTag = gs >= 15 ? `<span class="bias-tag alta">VIÉS DE ALTA</span>`
       : gs <= -15 ? `<span class="bias-tag baixa">VIÉS DE BAIXA</span>`
       : `<span class="bias-tag neutro">NEUTRO</span>`;
+    const open = openGroups.has(g);
     return `
-    <div class="group"><h3>${g}${biasTag}<span class="gscore">grupo ${gs > 0 ? "+" : ""}${gs}</span></h3>
+    <div class="group">
+      <h3 class="group-sum" data-group="${g}" role="button" tabindex="0"><span class="group-chevron">${open ? "▾" : "▸"}</span>${summary}${biasTag}<span class="gscore">grupo ${gs > 0 ? "+" : ""}${gs}</span></h3>
+      <div class="group-detail" ${open ? "" : "hidden"}>
     ${rows.map(s => {
       const chg = s.change === null ? "—" :
         ((s.kind === "bp" || s.kind === "futbp") ? `${s.change > 0 ? "+" : ""}${fmt(s.change,0)} bp`
@@ -584,10 +652,16 @@ function renderBias(b, agenda){
       return `<div class="signal ${s.stale ? "stale" : ""}">
         <span>${s.name} <small style="color:var(--muted)">peso ${s.weight}</small></span>
         <span class="chg ${clsChg}">${chg}</span>${tag}</div>`;
-    }).join("")}</div>`;
+    }).join("")}</div></div>`;
   }).join("");
+  document.querySelectorAll(".group-sum").forEach(h => {
+    h.onclick = () => {
+      const g = h.dataset.group;
+      if(openGroups.has(g)) openGroups.delete(g); else openGroups.add(g);
+      if(lastState && lastState.bias) renderBias(lastState.bias, lastState.agenda);
+    };
+  });
 }
-
 function renderParams(p){
   if(!p) return;
   paramsData = p;
@@ -596,12 +670,11 @@ function renderParams(p){
   badge.textContent = "BASE COLETADA " + p.atualizadoEm;
   $("paramsGrid").innerHTML = p.items.map((i, idx) => `
     <div class="param">
+      <button class="copy-ic" title="Copiar ${i.key}" data-copy="${(i.value === null || (i.key==="DXY0855" && !p.dxyFinal)) ? "" : String(i.value).replace(".",",")}">⧉</button>
       <div class="name">${idx+1} · ${i.key}${i.badge ? `<span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
-      <div class="value">${i.value === null ? "---" : (i.key==="DXY0855"||i.key==="TaxaDI" ? fmt(i.value,2) : String(Math.round(i.value)))}</div>
+      <div class="value">${i.value === null ? "---" : (i.key==="DXY0855"||i.key==="TaxaDI" ? fmt(i.value,2)+"%" : String(Math.round(i.value)))}</div>
       <div class="src">${i.unit} · ${i.source}${i.key==="DXY0855" && !p.dxyFinal ? `<br>de ${p.dxyAnteriorData || "—"} · atualiza em <b id="dxyCountdown">…</b>` : ""}</div>
-      <button class="copy" data-copy="${(i.value === null || (i.key==="DXY0855" && !p.dxyFinal)) ? "" : String(i.value).replace(".",",")}">Copiar</button>
-    </div>`).join("");
-  document.querySelectorAll("[data-copy]").forEach(btn =>
+    </div>`).join("");  document.querySelectorAll("[data-copy]").forEach(btn =>
     btn.onclick = () => copyText(btn.dataset.copy, btn));
   $("paramsChecks").innerHTML = (p.checks||[]).map(c => "✓ " + c).join("&nbsp;&nbsp;&nbsp;");
 }
@@ -831,6 +904,40 @@ function checkTouch(price, rawLevels){
   lastPrice = now;
 }
 
+function renderPanorama(s){
+  const grid = $("panoramaGrid");
+  if(!grid || !s.bias || !s.bias.signals) return;
+  const sig = {};
+  s.bias.signals.forEach(x => sig[x.name] = x);
+  const chgPct = x => x && x.change !== null && x.change !== undefined
+    ? `${x.change > 0 ? "+" : ""}${fmt(x.change)}%` : "—";
+  const chgBp = x => x && x.change !== null && x.change !== undefined
+    ? `${x.change > 0 ? "+" : ""}${fmt(x.change,0)} bp` : "—";
+  const jb = s.agenda && s.agenda.jurosBrasil;
+  const nx = s.agenda && s.agenda.nextTierA;
+  const evs = (s.agenda && s.agenda.eventosHoje) || [];
+  const tierA = evs.filter(e => e.tierA).length;
+  grid.innerHTML = `
+    <div class="pano-item"><b>Câmbio Global</b><span>EUR/USD ${chgPct(sig["EUR/USD"])} · USD/JPY ${chgPct(sig["USD/JPY"])} · DXY ${chgPct(sig["DXY"])}</span></div>
+    <div class="pano-item"><b>Taxa de Juros EUA</b><span>ZF 5a ${chgBp(sig["Juros EUA 5 anos (ZF)"])} · ZN 10a ${chgBp(sig["Juros EUA 10 anos (ZN)"])}</span></div>
+    <div class="pano-item"><b>Taxa de Juros BR</b><span>${jb && jb.ok ? `Selic ${String(jb.selicMeta).replace(".",",")}% · CDI ${String(jb.cdiAnual).replace(".",",")}% · Focus IPCA ${String(jb.focusIpca ? jb.focusIpca.mediana : "—").replace(".",",")}%` : "BCB sem resposta agora"}</span></div>
+    <div class="pano-item"><b>Notícias Relevantes</b><span>${nx ? `${nx.title} (${nx.country}) · ${nx.timeBrt} BRT · prev. ${nx.forecast} / ant. ${nx.previous}` : (tierA ? `${tierA} eventos 3 estrelas hoje` : "sem evento 3 estrelas hoje")}</span></div>`;
+  const sp = sig["S&P Futuro"], nq = sig["Nasdaq Futuro"];
+  const det = (x, nome) => x
+    ? `<b>${nome}</b> · variação ${chgPct(x)} · peso ${x.weight} · ${x.contribution > 0.05 ? "pressão de compra no dólar" : x.contribution < -0.05 ? "pressão de venda no dólar" : "neutro no score"}${x.stale ? " · dado velho" : ""}`
+    : `${nome}: sem dado agora`;
+  $("spDetail").innerHTML = det(sp, "S&P Futuro (ES)");
+  $("nqDetail").innerHTML = det(nq, "Nasdaq Futuro (NQ)");
+}
+$("spBtn").onclick = () => {
+  const d = $("spDetail"); d.hidden = !d.hidden;
+  $("spBtn").setAttribute("aria-expanded", String(!d.hidden));
+};
+$("nqBtn").onclick = () => {
+  const d = $("nqDetail"); d.hidden = !d.hidden;
+  $("nqBtn").setAttribute("aria-expanded", String(!d.hidden));
+};
+
 async function load(){
   try{
     const r = await fetch("/api/state");
@@ -850,6 +957,7 @@ async function load(){
     renderExtremosVtc(s);
     checkExtraTouch(s);
     renderAgenda(s.agenda);
+    renderPanorama(s);
     renderPreOpen(s.preOpen);
     updateMobileSummary(s);
     drawPriceChart(s);
@@ -897,6 +1005,11 @@ function renderExtremosVtc(s){
   if(ext){
     $("extremosSub").textContent =
       `Pregão anterior ${ext.referencia || ""} · mini dólar (WDO): máxima ${fmt(ext.maximaAnterior,1)} · mínima ${fmt(ext.minimaAnterior,1)}. Alerta sempre ativo.`;
+    const em = $("extremosMini");
+    if(em && ext.levels){
+      const L = ext.levels;
+      em.innerHTML = `EXTREMOS (D-1) · SUP 7p <b>${fmt(L.ext1Sup,1)}</b> · 11p <b>${fmt(L.ext2Sup,1)}</b> · 14,5p <b>${fmt(L.ext3Sup,1)}</b> &nbsp;·&nbsp; INF 7p <b>${fmt(L.ext1Inf,1)}</b> · 11p <b>${fmt(L.ext2Inf,1)}</b> · 14,5p <b>${fmt(L.ext3Inf,1)}</b>`;
+    }
     $("extremosGrid").innerHTML = EXTRA_DEFS.slice(0,6)
       .map(d => extraCard(d, ext.levels[d.key], s.price, byKey[d.key])).join("");
   } else {
@@ -1140,6 +1253,12 @@ const spy = new IntersectionObserver(entries => {
 }, {rootMargin: "-30% 0px -55% 0px"});
 ["biasCard","niveis","extremos","vtc","grafico","agendaCard","configuracoes"]
   .forEach(id => { const el = $(id); if(el) spy.observe(el); });
+document.querySelectorAll("#bottomNav a").forEach(a => {
+  a.addEventListener("click", () => {
+    const el = document.getElementById(a.dataset.target);
+    if(el && el.tagName === "DETAILS") el.open = true;
+  });
+});
 
 // manter tela acesa (celular na mesa durante o pregão)
 let wakeLock = null;
@@ -1199,7 +1318,7 @@ function ensureTvChart(){
   if(tvChart || typeof LightweightCharts === "undefined") return;
   const el = $("priceChart");
   tvChart = LightweightCharts.createChart(el, {
-    height: 430,
+    height: 340,
     layout: {
       background: {type: "solid", color: "#0b1220"},
       textColor: "#93a7bd",
