@@ -135,15 +135,15 @@
   .event .stars{color:var(--gold)}
   footer{color:var(--muted);font-size:12.5px;margin-top:8px}
   /* níveis do indicador */
-  .levels{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
+  .levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:14px}
   .level{background:var(--panel2);border:1px solid var(--border);border-radius:12px;
-    padding:16px;border-top:4px solid var(--muted)}
+    padding:16px;border-top:4px solid var(--muted);min-width:0}
   .level.maxima{border-top-color:#fb3c46}
   .level.abertura{border-top-color:#38bdf8}
   .level.precoJusto{border-top-color:#fbbf24}
   .level.minima{border-top-color:#34d399}
   .level .lname{color:var(--muted);font-weight:800;font-size:13px;letter-spacing:.5px}
-  .level .lvalue{font-size:40px;font-weight:900;margin:8px 0 2px}
+  .level .lvalue{font-size:clamp(26px,2.4vw,40px);font-weight:900;margin:8px 0 2px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
   .level .ldist{color:var(--muted);font-size:13.5px;margin-bottom:12px}
   .level.flash{animation:flash 1s ease-in-out 3}
   @keyframes flash{50%{background:#4a3503;border-color:var(--gold)}}
@@ -243,6 +243,8 @@
   .brand-sub{color:var(--muted);font-size:20px;font-weight:700;letter-spacing:0}
   .v2-top{display:grid;grid-template-columns:1fr 430px;gap:14px;margin-bottom:14px}
   .v2-top>.card,.v2-main>.card,.v2-side>.card{margin-bottom:0}
+  .v2-top-left{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .v2-top-left>.card{margin-bottom:0}
   .v2-bias{padding:16px 20px}
   .v2-main{display:grid;grid-template-columns:1.12fr 1fr;gap:14px;margin-bottom:14px;align-items:start}
   .v2-side{display:flex;flex-direction:column;gap:14px}
@@ -270,6 +272,11 @@
     padding:10px 12px;margin-top:10px;font-size:13.5px;color:var(--muted)}
   .pano-detail b{color:var(--text)}
   .noticia-item{margin-top:10px;font-size:13.5px;color:var(--muted);line-height:1.5}
+  /* estado de carregamento do gráfico (v2.2): cobre a área escura até as velas chegarem */
+  #priceChart{position:relative}
+  .chart-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);font-size:14px;font-weight:700;background:#0b1220;border-radius:10px;z-index:2}
+  .chart-loading .spin{display:inline-block;animation:spin 1.1s linear infinite;font-size:18px}
+  @keyframes spin{to{transform:rotate(360deg)}}
   .noticia-item b{color:var(--text)}
   .config-toggle{background:transparent;border:none;color:var(--text);padding:0;cursor:pointer;font-family:inherit;text-align:left}
   .config-toggle:hover{color:var(--gold2)}
@@ -337,6 +344,14 @@
     .pano-item{padding:8px 10px;font-size:12.5px}
     .pano-btns{margin-top:8px}
     footer{margin-top:4px}
+    /* v2.2: coluna esquerda do topo (viés + parâmetros) e teto de altura */
+    .v2-top-left{gap:8px}
+    .v2-top>*,.v2-main>*,.v2-side>*{min-width:0}
+    #grafico .sub{display:none}
+    #confluencias .sub{font-size:12px;margin:2px 0 0}
+    #confluencias .group{margin-bottom:8px}
+    .pano-item{padding:8px 10px}
+    #noticias .noticia-item{margin-top:6px}
   }
 
   /* ===== MOBILE APP ===== */
@@ -401,6 +416,7 @@
     </div>
 
     <div class="v2-top">
+    <div class="v2-top-left">
     <div class="card v2-bias" id="biasWrap">
       <div class="kicker">VIÉS DO DIA — Europa × México</div>
     <div id="pairCard"></div>
@@ -420,6 +436,24 @@
       </div>
       <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
     </div>
+    </div>
+    <section class="card" id="parametros">
+      <div class="section-head">
+        <div>
+          <div class="section-title">PARÂMETROS DIÁRIOS DO INDICADOR</div>
+          <div class="sub" style="margin:4px 0 0">Valores fixos · base coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <span id="paramsDates" class="sub" style="margin:0"></span>
+          <span class="badge" id="paramsBadge">—</span>
+          <span class="pill" title="Sem atualização fora de hora">🔒 fixo · 20h / 08:55</span>
+        </div>
+      </div>
+      <div class="params" id="paramsGrid"></div>
+      <div class="checks">
+        <span id="paramsChecks"></span>
+      </div>
+    </section>
     </div>
     <section class="card" id="niveis">
       <div class="section-head">
@@ -454,25 +488,7 @@
       <pre class="preopen" id="preOpenText"></pre>
     </section>
 
-    <section class="card" id="parametros">
-      <div class="section-head">
-        <div>
-          <div class="section-title">PARÂMETROS DIÁRIOS DO INDICADOR</div>
-          <div class="sub" style="margin:4px 0 0">Valores fixos · base coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT</div>
-        </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <span id="paramsDates" class="sub" style="margin:0"></span>
-          <span class="badge" id="paramsBadge">—</span>
-          <span class="pill" title="Sem atualização fora de hora">🔒 fixo · 20h / 08:55</span>
-        </div>
-      </div>
-      <div class="params" id="paramsGrid"></div>
-      <div class="checks">
-        <span id="paramsChecks"></span>
-      </div>
-    </section>
-
-    <!-- v2: seção Níveis movida para o topo, dentro de .v2-top -->
+    <!-- v2.2: parâmetros movidos para dentro de .v2-top, sob o card de viés -->
 
 
     <div class="v2-main">
@@ -493,7 +509,7 @@
         </div>
       </div>
       <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
-      <div id="priceChart" style="width:100%;height:300px;margin-top:6px"></div>
+      <div id="priceChart" style="width:100%;height:300px;margin-top:6px"><div id="chartLoading" class="chart-loading" role="status"><span class="spin">◌</span> Carregando gráfico… coletando cotações do pregão</div></div>
     </section>
     <div class="v2-side">
 
@@ -521,7 +537,7 @@
 
     <details class="card" id="extremos">
       <summary><span class="section-title">EXTREMOS DO DIA ANTERIOR — detalhes</span> <span class="sub" id="extremosSub" style="margin:0 0 0 10px">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</span></summary>
-      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr);margin-top:12px"></div>
+      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:12px"></div>
     </details>
     <details class="card" id="vtc">
       <summary><span class="section-title">VTC — VOLATILIDADE PÓS-PTAX — detalhes</span> <span class="sub" id="vtcSub" style="margin:0 0 0 10px">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</span></summary>
@@ -1562,6 +1578,7 @@ function drawPriceChart(s){
     if(tvFollow) tvChart.timeScale().scrollToRealTime();
   }
   showOhlc(candles[candles.length - 1], candles[candles.length - 1].time);
+  const cl = $("chartLoading"); if(cl) cl.style.display = "none";
 
   // linhas dos níveis (paridade, extremos, VTC)
   tvPriceLines.forEach(line => tvSeries.removePriceLine(line));
