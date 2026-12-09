@@ -46,7 +46,9 @@ WDO; DXY0855 é o **fechamento exato da vela de 5 min que fecha às
 08:55 BRT** (iniciada 08:50), em % vs fechamento anterior — Yahoo
 `DX-Y.NYB` com trava de vela exata (Investing.com bloqueia coleta
 automatizada com 403 Cloudflare; o delay do Yahoo atrasa a publicação,
-não muda o fechamento).
+não muda o fechamento). A partir das 08:55 BRT o coletor tenta a cada
+30s até a vela exata aparecer (pedido 09/12/2026: no máximo 1 min
+entre tentativas); sem a vela exata, espera — nunca pega a anterior.
 
 Fontes gratuitas (Yahoo/yfinance, AwesomeAPI, BCB, Mesa do Dólar) não
 são feed de execução — o painel mostra idade dos dados e falha de coleta

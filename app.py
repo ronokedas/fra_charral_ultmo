@@ -901,9 +901,12 @@ def atualizar_params_agendados():
 
     - Base: só (re)coleta quando o pregão alvo muda — na prática às
       20h de dia útil (ou na primeira subida/recuperação, uma vez).
-    - DXY0855: só coleta no dia da operação, a partir das 08:56 BRT
-      (vela de 5 min 08:50–08:55 fechada), e fica fixo o resto do dia.
-      Sem proxy mudando na tela.
+    - DXY0855: só coleta no dia da operação, a partir das 08:55 BRT
+      (vela de 5 min 08:50–08:55 fechada), tentando de novo a cada
+      30s (params_loop) até a vela exata aparecer no Yahoo — o delay
+      da fonte atrasa a publicação, nunca autoriza vela errada.
+      Depois de capturado fica fixo o resto do dia. Sem proxy
+      mudando na tela e sem refresh manual.
     """
     agora = datetime.now(BRT)
     alvo = operacao_alvo(agora)
@@ -960,7 +963,7 @@ def atualizar_params_agendados():
     dxy = store.get("dxy") or {}
     if (
         alvo == agora.date()
-        and agora.time() >= dtime(8, 56)
+        and agora.time() >= dtime(8, 55)
         and dxy.get("operacao") != alvo.isoformat()
     ):
         valor, fonte = buscar_dxy_0855(alvo)
@@ -2385,6 +2388,13 @@ def collector_loop():
         time.sleep(25)
 
 
+# Intervalo do loop de parâmetros. Depois das 08:55 BRT, enquanto o
+# DXY0855 do dia não fechar, cada volta tenta coletar a vela exata
+# 08:50–08:55 no Yahoo — ou seja, retry a cada 30s (pedido do Rosano
+# em 09/12/2026: no máximo 1 min entre tentativas) até capturar.
+PARAMS_LOOP_SECONDS = 30
+
+
 def params_loop():
     while True:
         try:
@@ -2393,7 +2403,7 @@ def params_loop():
                 STATE["params"] = params
         except Exception as e:
             print(f"[params] {e}", flush=True)
-        time.sleep(30)
+        time.sleep(PARAMS_LOOP_SECONDS)
 
 
 def calendar_loop():
