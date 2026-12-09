@@ -278,6 +278,60 @@
     .v2-top,.v2-main{grid-template-columns:1fr}
   }
 
+  /* ===== LAYOUT v2 FIX — tela única em desktop 1920x1080 ===== */
+  /* Só desktop largo: compacta alturas/paddings para viés, parâmetros,
+     gráfico, confluências e Panorama Global caberem em ~1000px de altura.
+     Agenda e Configurações ficam abaixo da dobra, como antes. */
+  @media(min-width:1101px){
+    main{padding:8px 16px 12px}
+    .brand-row{margin-bottom:6px}
+    .brand{font-size:24px}
+    .brand-sub{font-size:16px}
+    .pill{padding:6px 10px;font-size:12px}
+    .btn{padding:6px 12px}
+    .card{padding:10px 14px;margin-bottom:8px}
+    .kicker{font-size:12px}
+    .section-title{font-size:17px}
+    .sub{margin-bottom:8px}
+    .v2-top{grid-template-columns:1fr 400px;gap:8px;margin-bottom:8px}
+    .v2-bias{padding:10px 14px}
+    .bias-inner{padding:8px 12px;margin-top:6px}
+    .bias-label,.bias-score{font-size:24px}
+    .bias-meta{font-size:12.5px;margin-top:3px}
+    .bar{height:10px;margin:8px 0 4px}
+    .marker{height:18px;top:-4px}
+    .bar-labels{font-size:11px}
+    .reasons{gap:24px;margin-top:6px;font-size:13px}
+    .risk{font-size:11.5px;margin-top:6px}
+    .pair-side b{font-size:18px}
+    .pair-mid-label{font-size:16px}
+    .pair-mid-score{font-size:12.5px}
+    .pair-explain{margin-top:4px;font-size:11.5px}
+    .price-now{font-size:24px}
+    .extremos-mini{padding:6px 10px;margin-top:6px;font-size:12.5px}
+    .levels-detail{margin-top:6px}
+    .params{gap:10px;margin-top:8px}
+    .param{padding:10px 12px}
+    .param .name .badge{display:inline-block;margin:4px 0 0}
+    .param .value{font-size:26px;margin:4px 0 0}
+    .param .src{font-size:12px;margin-bottom:6px}
+    .copy-ic{width:28px;height:28px;top:8px;right:8px}
+    .checks{margin-top:6px}
+    .v2-main{gap:8px;margin-bottom:8px}
+    #grafico .sub{font-size:12px;margin:2px 0 0}
+    #chartOhlc{font-size:12px;margin-top:6px}
+    #priceChart{height:300px !important}
+    .groups{gap:8px;margin-top:8px}
+    .group{padding:10px 12px;margin-bottom:8px}
+    .group h3{font-size:14.5px;margin-bottom:6px}
+    .group .signal{padding:5px 0;font-size:13.5px}
+    .v2-side{gap:8px}
+    .pano-grid{grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+    .pano-item{padding:8px 10px;font-size:12.5px}
+    .pano-btns{margin-top:8px}
+    footer{margin-top:4px}
+  }
+
   /* ===== MOBILE APP ===== */
   .mobile-summary,.bottom-nav,#wakeBtn{display:none}
   @media(max-width:760px){
@@ -414,15 +468,6 @@
     <!-- v2: seção Níveis movida para o topo, dentro de .v2-top -->
 
 
-    <details class="card" id="extremos">
-      <summary><span class="section-title">EXTREMOS DO DIA ANTERIOR — detalhes</span> <span class="sub" id="extremosSub" style="margin:0 0 0 10px">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</span></summary>
-      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr);margin-top:12px"></div>
-    </details>
-    <details class="card" id="vtc">
-      <summary><span class="section-title">VTC — VOLATILIDADE PÓS-PTAX — detalhes</span> <span class="sub" id="vtcSub" style="margin:0 0 0 10px">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</span></summary>
-      <div class="levels" id="vtcGrid" style="margin-top:12px"></div>
-    </details>
-
     <div class="v2-main">
     <section class="card" id="grafico">
       <div class="section-head">
@@ -441,7 +486,7 @@
         </div>
       </div>
       <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
-      <div id="priceChart" style="width:100%;height:340px;margin-top:6px"></div>
+      <div id="priceChart" style="width:100%;height:300px;margin-top:6px"></div>
     </section>
     <div class="v2-side">
 
@@ -462,6 +507,15 @@
     </section>
     </div>
     </div>
+
+    <details class="card" id="extremos">
+      <summary><span class="section-title">EXTREMOS DO DIA ANTERIOR — detalhes</span> <span class="sub" id="extremosSub" style="margin:0 0 0 10px">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</span></summary>
+      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(3,1fr);margin-top:12px"></div>
+    </details>
+    <details class="card" id="vtc">
+      <summary><span class="section-title">VTC — VOLATILIDADE PÓS-PTAX — detalhes</span> <span class="sub" id="vtcSub" style="margin:0 0 0 10px">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</span></summary>
+      <div class="levels" id="vtcGrid" style="margin-top:12px"></div>
+    </details>
 
     <section class="card" id="agendaCard">
       <div class="section-title">AGENDA DO DIA — O QUE PODE ABALAR O DÓLAR · ALERTA 15 MIN ANTES</div>
@@ -671,7 +725,7 @@ function renderParams(p){
   $("paramsGrid").innerHTML = p.items.map((i, idx) => `
     <div class="param">
       <button class="copy-ic" title="Copiar ${i.key}" data-copy="${(i.value === null || (i.key==="DXY0855" && !p.dxyFinal)) ? "" : String(i.value).replace(".",",")}">⧉</button>
-      <div class="name">${idx+1} · ${i.key}${i.badge ? `<span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
+      <div class="name">${idx+1} · ${i.key}${i.badge ? `<br><span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
       <div class="value">${i.value === null ? "---" : (i.key==="DXY0855"||i.key==="TaxaDI" ? fmt(i.value,2)+"%" : String(Math.round(i.value)))}</div>
       <div class="src">${i.unit} · ${i.source}${i.key==="DXY0855" && !p.dxyFinal ? `<br>de ${p.dxyAnteriorData || "—"} · atualiza em <b id="dxyCountdown">…</b>` : ""}</div>
     </div>`).join("");  document.querySelectorAll("[data-copy]").forEach(btn =>
@@ -1008,7 +1062,7 @@ function renderExtremosVtc(s){
     const em = $("extremosMini");
     if(em && ext.levels){
       const L = ext.levels;
-      em.innerHTML = `EXTREMOS (D-1) · SUP 7p <b>${fmt(L.ext1Sup,1)}</b> · 11p <b>${fmt(L.ext2Sup,1)}</b> · 14,5p <b>${fmt(L.ext3Sup,1)}</b> &nbsp;·&nbsp; INF 7p <b>${fmt(L.ext1Inf,1)}</b> · 11p <b>${fmt(L.ext2Inf,1)}</b> · 14,5p <b>${fmt(L.ext3Inf,1)}</b>`;
+      em.innerHTML = `EXTREMOS (D-1) · SUP 7p <b>${fmt(L.ext1Sup,1)}</b> · 11p <b>${fmt(L.ext2Sup,1)}</b> · 14,5p <b>${fmt(L.ext3Sup,1)}</b><br>INF 7p <b>${fmt(L.ext1Inf,1)}</b> · 11p <b>${fmt(L.ext2Inf,1)}</b> · 14,5p <b>${fmt(L.ext3Inf,1)}</b>`;
     }
     $("extremosGrid").innerHTML = EXTRA_DEFS.slice(0,6)
       .map(d => extraCard(d, ext.levels[d.key], s.price, byKey[d.key])).join("");
@@ -1318,7 +1372,7 @@ function ensureTvChart(){
   if(tvChart || typeof LightweightCharts === "undefined") return;
   const el = $("priceChart");
   tvChart = LightweightCharts.createChart(el, {
-    height: 340,
+    height: 300,
     layout: {
       background: {type: "solid", color: "#0b1220"},
       textColor: "#93a7bd",
@@ -1468,7 +1522,7 @@ function drawPriceChart(s){
     lineStyle: l.group === "paridade"
       ? LightweightCharts.LineStyle.Solid
       : LightweightCharts.LineStyle.Dashed,
-    axisLabelVisible: true,
+    axisLabelVisible: ["maxima","minima","precoJusto","abertura"].includes(l.key) || l.confluence >= 2,
     title: (l.confluence >= 2 ? "🔥 " : "") + l.name
       .replace("Máxima (MaxDol)", "Máxima")
       .replace("Mínima (MinDol)", "Mínima")
