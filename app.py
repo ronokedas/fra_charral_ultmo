@@ -1071,32 +1071,54 @@ def compute_levels(params):
 
 
 def fetch_spot():
+    """Fresh USD/BRL live quote from Biquote; Yahoo is a freshness-checked fallback."""
     try:
         r = requests.get(
-            "https://economia.awesomeapi.com.br/last/USD-BRL",
+            "https://biquote.io/api/USDBRL?allowStale=false",
             timeout=10, headers=HEADERS,
         )
         r.raise_for_status()
-        cot = r.json()["USDBRL"]
-        return {
-            "bid": float(cot["bid"]),
-            "ask": float(cot["ask"]),
-            "timestamp": cot.get("create_date"),
-        }
+        tick = r.json()
+        age = float(tick.get("quoteAgeSeconds", 999999))
+        if (
+            tick.get("symbol") == "USDBRL"
+            and tick.get("marketState") == "open"
+            and not tick.get("stale", True)
+            and age <= 60
+            and float(tick.get("bid", 0)) > 0
+            and float(tick.get("ask", 0)) > 0
+        ):
+            return {
+                "bid": float(tick["bid"]),
+                "ask": float(tick["ask"]),
+                "timestamp": tick.get("timestamp"),
+                "source": "Biquote USDBRL (Broker 1)",
+                "quoteAgeSeconds": age,
+            }
+        raise ValueError(f"Biquote quote not fresh/open (age={age}, state={tick.get('marketState')})")
     except Exception as e:
-        print(f"[spot] AwesomeAPI indisponível ({e}); tentando Yahoo BRL=X", flush=True)
-    # Fallback: Yahoo BRL=X (a AwesomeAPI limita IPs de datacenter)
+        print(f"[spot] Biquote live unavailable: {e}; trying Yahoo BRL=X", flush=True)
+
     try:
         hist = yf.Ticker("BRL=X").history(period="1d", interval="5m")
         if hist is not None and not hist.empty:
             last = hist.iloc[-1]
-            return {
-                "bid": float(last["Close"]),
-                "ask": float(last["Close"]),
-                "timestamp": hist.index[-1].strftime("%Y-%m-%d %H:%M:%S"),
-            }
+            ts = hist.index[-1].to_pydatetime()
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=BRT)
+            age = (datetime.now(ts.tzinfo) - ts).total_seconds()
+            close = float(last["Close"])
+            if -30 <= age <= 600 and close > 0:
+                return {
+                    "bid": close,
+                    "ask": close,
+                    "timestamp": ts.isoformat(),
+                    "source": "Yahoo BRL=X 5m fallback",
+                    "quoteAgeSeconds": max(0.0, age),
+                }
+            print(f"[spot] Yahoo BRL=X stale ({age:.0f}s); quote rejected", flush=True)
     except Exception as e:
-        print(f"[spot] Yahoo BRL=X falhou: {e}", flush=True)
+        print(f"[spot] Yahoo BRL=X fallback failed: {e}", flush=True)
     return None
 
 
@@ -1206,6 +1228,8 @@ def price_loop():
                 STATE["price"] = {
                     "spot": round(spot["bid"] * 1000, 1) if spot else None,
                     "spotTimestamp": spot["timestamp"] if spot else None,
+                    "spotFonte": spot.get("source") if spot else None,
+                    "spotAgeSeconds": spot.get("quoteAgeSeconds") if spot else None,
                     "basis": basis_usado,
                     "estimadoWdo": estimado,
                     "confiavel": confiavel,

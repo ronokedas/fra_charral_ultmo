@@ -41,6 +41,7 @@ score) ficam no volume Docker `sischarral-data`.
 
 Definicoes de coleta (fontes e validacoes):
 - Extremos: maxima/minima do mini dolar WDO, Mesa do Dolar com contrato WDO; fallback brapi.
+- Spot ao vivo: tick USDBRL da Biquote com validacao de idade; Yahoo BRL=X e fallback com limite de frescor.
 - USDComercial: candle M5 USDBRL da Biquote (Broker 1), janela 16:55-17:00 BRT; PTAX venda do BCB como conferencia e fallback explicitamente identificado.
 - DXY0855: candle M5 DXY da Biquote (Broker 1), janela 08:50-08:55 BRT; exige a mesma vela no Yahoo DX-Y.NYB e rejeita divergencia acima de 0.03 ponto. A variacao usa o fechamento diario anterior do mesmo feed Biquote.
 - TaxaDI: SGS 12 do BCB (taxa diaria) anualizada em base 252 sem arredondamento; SGS 4389 confere a taxa oficial publicada. O valor exibido preserva seis casas decimais.
