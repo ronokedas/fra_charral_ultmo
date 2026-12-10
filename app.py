@@ -402,7 +402,8 @@ def _valid_day(ano, mes, dia):
         return False
 
 
-def buscar_ptax(data):
+def _buscar_ptax_quote(data):
+    """Official BCB PTAX sell quote for the date; preserve source precision."""
     data_str = data.strftime("%m-%d-%Y")
     url = (
         "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
@@ -414,64 +415,108 @@ def buscar_ptax(data):
         dados = r.json().get("value", [])
         if not dados:
             return None
-        return round(dados[0]["cotacaoVenda"] * 1000)
-    except Exception:
+        row = dados[-1]
+        return {
+            "compra": float(row["cotacaoCompra"]),
+            "venda": float(row["cotacaoVenda"]),
+            "pontos": float(row["cotacaoVenda"]) * 1000,
+            "dataHora": row.get("dataHoraCotacao"),
+        }
+    except Exception as e:
+        print(f"[ptax] BCB indispon?vel: {e}", flush=True)
         return None
 
 
-def _yahoo_spot_close(dia_referencia):
-    try:
-        hist = yf.Ticker("BRL=X").history(period="10d", interval="1d", auto_adjust=False)
-        if hist is None or hist.empty:
-            return None, None
-        fechamento, data_usada = None, None
-        for idx, row in hist.iterrows():
-            d = idx.date()
-            if d == dia_referencia:
-                fechamento, data_usada = float(row["Close"]), d
-                break
-            if d < dia_referencia:
-                fechamento, data_usada = float(row["Close"]), d
-        if fechamento and fechamento > 0:
-            return round(fechamento * 1000), data_usada
-    except Exception:
-        pass
-    return None, None
+def buscar_ptax(data):
+    quote = _buscar_ptax_quote(data)
+    return quote["pontos"] if quote else None
+
+
+def _biquote_bars(symbol, interval, start_utc=None, end_utc=None, limit=20):
+    """Biquote OHLC bars; UTC open timestamps and explicit closed-bar flag."""
+    params = {"interval": interval, "limit": limit}
+    if start_utc is not None:
+        params["from"] = start_utc.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    if end_utc is not None:
+        params["to"] = end_utc.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    r = requests.get(
+        f"https://biquote.io/api/{symbol}/ohlc", params=params,
+        timeout=15, headers=HEADERS,
+    )
+    r.raise_for_status()
+    payload = r.json()
+    if payload.get("symbol") != symbol or not isinstance(payload.get("bars"), list):
+        raise ValueError(f"resposta OHLC inv?lida para {symbol}")
+    return payload["bars"]
+
+
+def _biquote_candle(symbol, day, start_time, interval_minutes=5):
+    start_local = datetime.combine(day, start_time, BRT)
+    end_local = start_local + timedelta(minutes=interval_minutes)
+    start_utc = start_local.astimezone(UTC)
+    end_utc = end_local.astimezone(UTC)
+    bars = _biquote_bars(symbol, f"{interval_minutes}m", start_utc, end_utc, limit=5)
+    expected = start_utc
+    for bar in bars:
+        try:
+            opened = datetime.fromisoformat(bar["openTime"].replace("Z", "+00:00"))
+            if opened == expected and not bar.get("isOpen", True) and float(bar.get("tickVolume", 0)) > 0:
+                close = float(bar["close"])
+                if close > 0:
+                    return bar, start_local, end_local
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None, start_local, end_local
+
+
 
 
 def buscar_comercial_fechamento(dia_referencia):
+    """USD/BRL spot M5 ending at 17:00 BRT from Biquote Broker 1."""
     try:
-        r = requests.get(
-            "https://economia.awesomeapi.com.br/last/USD-BRL",
-            timeout=15, headers=HEADERS,
-        )
-        r.raise_for_status()
-        cot = r.json()["USDBRL"]
-        ts = datetime.fromtimestamp(int(cot["timestamp"]), BRT)
-        preco = float(cot["bid"])
-        if ts.date() == dia_referencia and ts.hour >= 17 and preco > 0:
-            return round(preco * 1000), f"AwesomeAPI · último negócio {ts:%d/%m/%Y %H:%M}"
-    except Exception:
-        pass
-    yf_pts, yf_data = _yahoo_spot_close(dia_referencia)
-    if yf_pts is not None:
-        aviso = "" if yf_data == dia_referencia else f" (candle de {yf_data:%d/%m})"
-        return yf_pts, f"Yahoo BRL=X · close diário{aviso}"
+        bar, inicio, fim = _biquote_candle("USDBRL", dia_referencia, dtime(16, 55), 5)
+        if bar:
+            close = float(bar["close"])
+            fonte = (f"Biquote USDBRL (Broker 1) M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
+                     f"close={close:.5f}; ticks={int(bar.get('tickVolume', 0))}")
+            return close * 1000.0, fonte
+        print(f"[spot] Biquote missing closed USDBRL 16:55-17:00 candle for {dia_referencia}", flush=True)
+    except Exception as e:
+        print(f"[spot] Biquote unavailable: {e}", flush=True)
     return None, None
 
 
 def buscar_taxa_di():
+    """Use exact SGS 12 daily CDI and validate against official SGS 4389."""
     try:
-        url = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/ultimos/5?formato=json"
-        r = requests.get(url, timeout=15, headers=HEADERS)
-        r.raise_for_status()
-        dados = r.json()
-        if not dados:
-            return None, None
-        taxa_diaria = float(dados[-1]["valor"]) / 100
-        taxa_anual = ((1 + taxa_diaria) ** 252 - 1) * 100
-        return round(taxa_anual, 3), f"BCB SGS 12 (CDI) · {dados[-1]['data']}"
-    except Exception:
+        urls = {
+            "daily": "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/ultimos/10?formato=json",
+            "annual": "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados/ultimos/10?formato=json",
+        }
+        series = {}
+        for name, url in urls.items():
+            response = requests.get(url, timeout=15, headers=HEADERS)
+            response.raise_for_status()
+            rows = response.json()
+            series[name] = {
+                datetime.strptime(row["data"], "%d/%m/%Y").date(): float(row["valor"])
+                for row in rows if row.get("data") and row.get("valor") is not None
+            }
+        common = set(series["daily"]) & set(series["annual"])
+        if not common:
+            raise ValueError("SGS 12 and SGS 4389 have no common observation date")
+        reference = max(common)
+        daily_percent = series["daily"][reference]
+        daily_rate = daily_percent / 100.0
+        annual_rate = ((1.0 + daily_rate) ** 252 - 1.0) * 100.0
+        published_rate = series["annual"][reference]
+        if abs(annual_rate - published_rate) > 0.01:
+            raise ValueError(f"SGS 12/4389 mismatch: calculated={annual_rate:.12f}, published={published_rate:.2f}")
+        source = (f"BCB SGS 12 {reference:%d/%m/%Y} daily={daily_percent:.6f}% "
+                  f"annualized_unrounded={annual_rate:.12f}% ; SGS 4389 check={published_rate:.2f}%")
+        return annual_rate, source
+    except Exception as e:
+        print(f"[taxa-di] BCB SGS unavailable or failed validation: {e}", flush=True)
         return None, None
 
 
@@ -660,64 +705,72 @@ def buscar_extremos_mini(dia_referencia):
 
 
 def _dxy_fechamento_anterior(dia_operacao):
-    hist = yf.Ticker("DX-Y.NYB").history(period="10d", interval="1d")
-    if hist is None or hist.empty:
+    """Previous daily close from the same Biquote DXY feed."""
+    try:
+        bars = _biquote_bars("DXY", "1d", limit=20)
+        anteriores = []
+        for bar in bars:
+            opened = datetime.fromisoformat(bar["openTime"].replace("Z", "+00:00"))
+            if opened.date() < dia_operacao and not bar.get("isOpen", True):
+                close = float(bar["close"])
+                if close > 0:
+                    anteriores.append((opened.date(), close))
+        if not anteriores:
+            return None, None
+        data_ref, fechamento = max(anteriores, key=lambda x: x[0])
+        return fechamento, data_ref
+    except Exception as e:
+        print(f"[dxy] fechamento anterior Biquote indispon?vel: {e}", flush=True)
         return None, None
-    anteriores = [
-        (i, float(r["Close"])) for i, r in hist.iterrows()
-        if i.date() < dia_operacao
-    ]
-    if not anteriores:
-        return None, None
-    i, c = anteriores[-1]
-    return c, i.date()
 
 
 def buscar_dxy_0855(dia_operacao):
-    # Definição do Alexandre Charral: no Investing.com ele pega a
-    # vela de 5 min que FECHA às 08:55 BRT e usa o fechamento exato
-    # dela, em % de variação vs fechamento anterior. No Yahoo essa
-    # vela é a iniciada às 08:50 BRT (timestamp = abertura da vela);
-    # o Close dela é o preço das 08:55. Nem a anterior (08:45,
-    # fecha 08:50) nem a seguinte (08:55, fecha 09:00) servem.
-    # Investing.com foi testado em 08/12/2026: página e API
-    # respondem 403 Cloudflare para acesso automatizado — não é
-    # fonte estável para coleta. Mantido Yahoo com trava de vela
-    # exata e retry no loop; o delay do Yahoo atrasa a publicação
-    # do dado, não muda o fechamento da vela.
+    """DXY M5 08:50-08:55 BRT via Biquote, cross-checked against exact Yahoo candle."""
     prev_close, prev_data = _dxy_fechamento_anterior(dia_operacao)
-    if prev_close is None or prev_close <= 0:
+    if prev_close is None or prev_close <= 0 or prev_data is None:
         return None, None
     try:
+        bar, inicio, fim = _biquote_candle("DXY", dia_operacao, dtime(8, 50), 5)
+        if not bar:
+            print(f"[dxy] Biquote ainda sem vela fechada 08:50-08:55 em {dia_operacao}", flush=True)
+            return None, None
+        close = float(bar["close"])
+
+        # Segunda fonte: mesma vela e mesmo instante no Yahoo DX-Y.NYB.
+        # Do not accept an approximate, previous, or following candle.
         hist = yf.Ticker("DX-Y.NYB").history(period="5d", interval="5m")
+        yahoo_close = None
         if hist is not None and not hist.empty:
-            # SOMENTE a vela iniciada às 08:50 BRT (fecha 08:55).
-            # Correção 08/12/2026: às 08:56 ela ainda não estava no
-            # Yahoo e a "mais próxima" pegou a de 08:45 (DXY +0,22
-            # em vez de +0,25 da planilha). Sem a vela exata, retorna
-            # None e o loop tenta de novo — nunca vela anterior nem
-            # a das 08:55 (que fecha 09:00).
-            candidatos = []
-            for i, r in hist.iterrows():
-                ib = i.astimezone(BRT)
-                if ib.date() == dia_operacao and ib.time() == dtime(8, 50):
-                    candidatos.append((ib, float(r["Close"])))
-            if candidatos:
-                ib, close = candidatos[0]
-                if close > 0:
-                    var = round((close / prev_close - 1) * 100, 2)
-                    fonte = (
-                        f"Yahoo DX-Y.NYB 5m · fechamento da vela que "
-                        f"fecha 08:55 BRT ({ib:%H:%M}–08:55) "
-                        f"close={close:.3f} · fech. anterior "
-                        f"{prev_data:%d/%m}={prev_close:.3f}"
-                    )
-                    print(f"[dxy] capturado {var} ({fonte})", flush=True)
-                    return var, fonte
-            print("[dxy] vela 08:50 ainda não disponível no Yahoo", flush=True)
+            for idx, row in hist.iterrows():
+                local = idx.astimezone(BRT)
+                if local.date() == dia_operacao and local.time() == dtime(8, 50):
+                    yahoo_close = float(row["Close"])
+                    break
+        if yahoo_close is None or yahoo_close <= 0:
+            print("[dxy] waiting for Yahoo to publish the exact candle for independent confirmation", flush=True)
+            return None, None
+        diferenca = abs(close - yahoo_close)
+        if diferenca > 0.03:
+            print(
+                f"[dxy] source divergence: Biquote={close:.5f}, Yahoo={yahoo_close:.5f}, "
+                f"difference={diferenca:.5f}; value not frozen",
+                flush=True,
+            )
+            return None, None
+
+        variacao_bruta = (close / prev_close - 1.0) * 100.0
+        variacao = round(variacao_bruta, 2)
+        fonte = (
+            f"Biquote DXY (Broker 1) M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
+            f"close={close:.3f}; Yahoo DX-Y.NYB same candle={yahoo_close:.3f} "
+            f"(dif={diferenca:.3f}); fechamento anterior Biquote {prev_data:%d/%m}={prev_close:.3f} "
+            f"; variacao bruta={variacao_bruta:+.6f}%"
+        )
+        print(f"[dxy] validado {variacao:+.2f}% ({fonte})", flush=True)
+        return variacao, fonte
     except Exception as e:
-        print(f"[dxy] erro na coleta: {e}", flush=True)
-    return None, None
+        print(f"[dxy] collection/validation error: {e}", flush=True)
+        return None, None
 
 
 def buscar_dxy_proxy():
@@ -757,70 +810,53 @@ def operacao_alvo(agora):
 
 
 def coletar_base(dia_operacao):
-    """Coleta os 4 parâmetros fixos (sem DXY) para o pregão alvo."""
+    """Collect the four fixed parameters (without DXY) for the target session."""
     dia_referencia = ultimo_dia_util(dia_operacao)
     dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
     taxa, fonte_taxa = buscar_taxa_di()
-    ptax = buscar_ptax(dia_referencia)
+    ptax_quote = _buscar_ptax_quote(dia_referencia)
+    ptax = ptax_quote["pontos"] if ptax_quote else None
     spot, fonte_spot = buscar_comercial_fechamento(dia_referencia)
-    yahoo_spot, _ = _yahoo_spot_close(dia_referencia)
-
     if spot is not None:
         comercial, fonte_com = spot, fonte_spot
     elif ptax is not None:
-        comercial, fonte_com = ptax, "PTAX venda (BCB) · fallback (spot indisponível)"
+        hora_ptax = ptax_quote.get("dataHora") or "time unavailable"
+        comercial = ptax
+        fonte_com = f"BCB PTAX sell fallback ({hora_ptax}); official reference, not 17:00 spot close"
     else:
-        comercial, fonte_com = None, "indisponível — preencha manualmente"
+        comercial, fonte_com = None, "unavailable: Biquote and BCB PTAX failed"
 
     dias_di = calcular_dias_di(dia_operacao)
     checks = []
-    if comercial is not None and fonte_com.startswith("AwesomeAPI") and yahoo_spot is not None:
-        dif = abs(comercial - yahoo_spot)
-        selo = "confirmado por 2 fontes" if dif <= 5 else "DIVERGÊNCIA — confira"
-        checks.append(f"Spot {selo} (Δ {dif} pts)")
+    if spot is not None and ptax is not None:
+        diff_ptax = abs(spot - ptax)
+        checks.append(f"USD/BRL Biquote vs PTAX BCB: diferenca {diff_ptax:.2f} pontos "
+                      f"({'convergentes' if diff_ptax <= 5 else 'DIVERGENCIA - conferir'})")
     if dol is not None and comercial is not None:
-        dif = dol - comercial
+        diff = dol - comercial
         if taxa is not None and dias_di > 0:
-            justo = comercial * ((1 + taxa / 100) ** (dias_di / 252))
-            carry = round(justo - comercial)
-            if dif < 0 and taxa > 3:
-                checks.append("ALERTA anti-inversão: DOL abaixo do comercial com DI alto")
-            elif abs(dif - carry) > 30:
-                # 08/12/2026: ajuste (5694) passou como "+7 vs spot"
-                # com carry teórico +43 — divergência de 36 pts que a
-                # trava antiga aprovou. Fechamento real fica a até
-                # ~20 pts do carry (cupom cambial); além de 30, suspeitar
-                # de ajuste/fonte errada.
-                checks.append(
-                    f"ALERTA: DOL {dif:+d} pts vs spot diverge do carry "
-                    f"teórico {carry:+d} — confira se é fechamento, não ajuste")
+            fair = comercial * ((1 + taxa / 100) ** (dias_di / 252))
+            carry = round(fair - comercial)
+            if diff < 0 and taxa > 3:
+                checks.append("ALERTA anti-inversao: DOL abaixo do spot com DI alta")
+            elif abs(diff - carry) > 30:
+                checks.append(f"ALERTA: DOL {diff:+.1f} pts vs spot diverge do carry teorico {carry:+d}; conferir fechamento vs ajuste")
             else:
-                checks.append(f"Anti-inversão OK · DOL {dif:+d} pts vs spot (carry teórico {carry:+d})")
-        elif dif < 0:
-            checks.append("ALERTA: DOL abaixo do comercial — confira inversão")
+                checks.append(f"Anti-inversao OK: DOL {diff:+.1f} pts vs spot (carry teorico {carry:+d})")
+        elif diff < 0:
+            checks.append("ALERTA: DOL abaixo do spot; conferir inversao")
     if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
-        checks.append(f"Spot × PTAX: {abs(spot - ptax)} pts (PTAX é média até ~13h)")
+        checks.append(f"Spot vs PTAX: {abs(spot - ptax):.2f} points (separate PTAX reference)")
 
-    # Extremos do MINI (WDO), congelados com a base das 20h.
     extremos = buscar_extremos_mini(dia_referencia)
     return {
         "extremos": extremos,
         "operacao": dia_operacao.isoformat(),
         "referencia": dia_referencia.isoformat(),
         "coletadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
-        "values": {
-            "DOLAnterior": dol,
-            "TaxaDI": taxa,
-            "USDComercial": comercial,
-            "DiasDI": dias_di,
-        },
-        "sources": {
-            "DOLAnterior": fonte_dol,
-            "USDComercial": fonte_com,
-            "PTAX": ptax,
-            "TaxaDI": fonte_taxa,
-            "extremos": (extremos or {}).get("fonte"),
-        },
+        "values": {"DOLAnterior": dol, "TaxaDI": taxa, "USDComercial": comercial, "DiasDI": dias_di},
+        "sources": {"DOLAnterior": fonte_dol, "USDComercial": fonte_com, "PTAX": ptax,
+                    "TaxaDI": fonte_taxa, "extremos": (extremos or {}).get("fonte")},
         "checks": checks,
     }
 
@@ -847,53 +883,34 @@ def montar_params(store):
     anterior = store.get("dxyAnterior") or {}
     values = base.get("values") or {}
     dxy_ok = dxy.get("operacao") == base.get("operacao") and dxy.get("value") is not None
-    # Antes das 08:55 mostra o DXY do último pregão (referência, não é
-    # o valor do dia) com contagem regressiva no front.
     dxy_display = dxy.get("value") if dxy_ok else anterior.get("value")
     dxy_anterior_data = anterior.get("operacao") or ""
     referencia = base.get("referencia") or ""
     operacao = base.get("operacao") or ""
-    fmt_data = lambda iso: (
-        datetime.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "—"
-    )
-    fonte_com = (base.get("sources") or {}).get("USDComercial") or ""
+    fmt_data = lambda iso: datetime.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "-"
+    fontes = base.get("sources") or {}
+    fonte_com = fontes.get("USDComercial") or ""
     return {
-        "diaReferencia": fmt_data(referencia),
-        "diaOperacao": fmt_data(operacao),
-        "atualizadoEm": base.get("coletadoEm") or "—",
-        "fixo": True,
-        "regra": "Base fixa coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT",
+        "diaReferencia": fmt_data(referencia), "diaOperacao": fmt_data(operacao),
+        "atualizadoEm": base.get("coletadoEm") or "-", "fixo": True,
+        "regra": "Base fixa coletada as 20h de dia util; DXY0855 fecha as 08:55 BRT",
         "dxyColetadoEm": dxy.get("coletadoEm") if dxy_ok else None,
-        "dxyFinal": dxy_ok,
-        "dxyAnteriorData": (
-            datetime.fromisoformat(dxy_anterior_data).strftime("%d/%m/%Y")
-            if dxy_anterior_data else None
-        ),
+        "dxyFinal": dxy_ok, "dxyFonte": dxy.get("source") if dxy_ok else None,
+        "dxyAnteriorData": fmt_data(dxy_anterior_data) if dxy_anterior_data else None,
         "operacaoIso": operacao,
         "items": [
-            {"key": "DOLAnterior", "value": values.get("DOLAnterior"),
-             "unit": "pontos",
-             "source": ((base.get("sources") or {}).get("DOLAnterior")
-                        or "fechamento pregão anterior")},
-            {"key": "DXY0855", "value": dxy_display,
-             "unit": "%",
-             "source": ("Yahoo 5m · vela 08:50–08:55" if dxy_ok
-                        else "último pregão · novo fecha 08:55 BRT"),
-             "badge": "REAL 08:55" if dxy_ok else "ÚLTIMO DIA"},
-            {"key": "TaxaDI", "value": values.get("TaxaDI"),
-             "unit": "% a.a.", "source": "BCB SGS 12"},
-            {"key": "USDComercial", "value": values.get("USDComercial"),
-             "unit": "pontos", "source": fonte_com.split("·")[0].strip()},
-            {"key": "DiasDI", "value": values.get("DiasDI"),
-             "unit": "pregões", "source": "calendário B3"},
+            {"key": "DOLAnterior", "value": values.get("DOLAnterior"), "unit": "pontos",
+             "source": fontes.get("DOLAnterior") or "previous session close"},
+            {"key": "DXY0855", "value": dxy_display, "unit": "%",
+             "source": dxy.get("source") if dxy_ok else "waiting for exact M5 08:50-08:55 candle and cross-validation",
+             "badge": "REAL 08:55" if dxy_ok else "ULTIMO DIA"},
+            {"key": "TaxaDI", "value": values.get("TaxaDI"), "unit": "% a.a.",
+             "source": fontes.get("TaxaDI") or "BCB SGS 12 + SGS 4389"},
+            {"key": "USDComercial", "value": values.get("USDComercial"), "unit": "pontos", "source": fonte_com},
+            {"key": "DiasDI", "value": values.get("DiasDI"), "unit": "pregoes", "source": "B3 calendar"},
         ],
-        "extremos": base.get("extremos"),
-        "sources": base.get("sources") or {},
-        "checks": base.get("checks") or [],
+        "extremos": base.get("extremos"), "sources": fontes, "checks": base.get("checks") or [],
     }
-
-
-_EXTREMOS_TENTATIVA = [0.0]
 
 
 def atualizar_params_agendados():
@@ -914,6 +931,18 @@ def atualizar_params_agendados():
     changed = False
 
     base = store.get("base") or {}
+    fontes_base = base.get("sources") or {}
+    taxa_fonte_antiga = "SGS 4389" not in (fontes_base.get("TaxaDI") or "")
+    usd_fonte_antiga = any(
+        nome in (fontes_base.get("USDComercial") or "")
+        for nome in ("AwesomeAPI", "Yahoo BRL=X")
+    )
+    if (base.get("operacao") == alvo.isoformat()
+            and (taxa_fonte_antiga or usd_fonte_antiga)):
+        print("[params] migrating frozen base to validated BCB/Biquote sources", flush=True)
+        store["base"] = coletar_base(alvo)
+        base = store["base"]
+        changed = True
     if base.get("operacao") != alvo.isoformat():
         store["base"] = coletar_base(alvo)
         old_dxy = store.get("dxy") or {}
@@ -961,6 +990,15 @@ def atualizar_params_agendados():
                 changed = True
 
     dxy = store.get("dxy") or {}
+    if (
+        dxy.get("operacao") == alvo.isoformat()
+        and dxy.get("value") is not None
+        and not (dxy.get("source") or "").startswith("Biquote DXY (Broker 1)")
+    ):
+        # Migration: an old value without cross-validation must not remain final.
+        store["dxy"] = {}
+        dxy = {}
+        changed = True
     if (
         alvo == agora.date()
         and agora.time() >= dtime(8, 55)
@@ -2564,6 +2602,10 @@ class Handler(BaseHTTPRequestHandler):
                 "atualizadoEm": params.get("atualizadoEm"),
                 "dxyFinal": dxy_final,
                 "dxyColetadoEm": params.get("dxyColetadoEm"),
+                "fontes": {
+                    item.get("key"): item.get("source")
+                    for item in params.get("items") or []
+                },
                 "parametros": {
                     "DOLAnterior": valores.get("DOLAnterior"),
                     # Antes das 08:55 o DXY do dia ainda não existe:

@@ -761,7 +761,7 @@ function renderParams(p){
     <div class="param">
       <button class="copy-ic" title="Copiar ${i.key}" data-copy="${(i.value === null || (i.key==="DXY0855" && !p.dxyFinal)) ? "" : String(i.value).replace(".",",")}">⧉</button>
       <div class="name">${idx+1} · ${i.key}${i.badge ? `<br><span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
-      <div class="value">${i.value === null ? "---" : (i.key==="DXY0855"||i.key==="TaxaDI" ? fmt(i.value,2)+"%" : String(Math.round(i.value)))}</div>
+      <div class="value">${i.value === null ? "---" : (i.key==="DXY0855" ? fmt(i.value,2)+"%" : i.key==="TaxaDI" ? String(i.value).replace(".",",")+"%" : i.key==="USDComercial" ? fmt(i.value,2) : String(Math.round(i.value)))}</div>
       <div class="src">${i.unit} · ${i.source}${i.key==="DXY0855" && !p.dxyFinal ? `<br>de ${p.dxyAnteriorData || "—"} · atualiza em <b id="dxyCountdown">…</b>` : ""}</div>
     </div>`).join("");  document.querySelectorAll("[data-copy]").forEach(btn =>
     btn.onclick = () => copyText(btn.dataset.copy, btn));

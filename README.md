@@ -39,21 +39,14 @@ Acesse http://127.0.0.1:8091/ (bind só em localhost).
 Dados persistentes (parâmetros fixos, configurações, toques, log do
 score) ficam no volume Docker `sischarral-data`.
 
-Definições de coleta (Alexandre Charral, conferidas em 08/12/2026):
-extremos do pregão anterior são máxima/mínima do **mini dólar (WDO)**,
-não do dólar cheio — Mesa do Dólar com `contrato=WDO`, fallback brapi
-WDO; DXY0855 é o **fechamento exato da vela de 5 min que fecha às
-08:55 BRT** (iniciada 08:50), em % vs fechamento anterior — Yahoo
-`DX-Y.NYB` com trava de vela exata (Investing.com bloqueia coleta
-automatizada com 403 Cloudflare; o delay do Yahoo atrasa a publicação,
-não muda o fechamento). A partir das 08:55 BRT o coletor tenta a cada
-30s até a vela exata aparecer (pedido 09/12/2026: no máximo 1 min
-entre tentativas); sem a vela exata, espera — nunca pega a anterior.
+Definicoes de coleta (fontes e validacoes):
+- Extremos: maxima/minima do mini dolar WDO, Mesa do Dolar com contrato WDO; fallback brapi.
+- USDComercial: candle M5 USDBRL da Biquote (Broker 1), janela 16:55-17:00 BRT; PTAX venda do BCB como conferencia e fallback explicitamente identificado.
+- DXY0855: candle M5 DXY da Biquote (Broker 1), janela 08:50-08:55 BRT; exige a mesma vela no Yahoo DX-Y.NYB e rejeita divergencia acima de 0.03 ponto. A variacao usa o fechamento diario anterior do mesmo feed Biquote.
+- TaxaDI: SGS 12 do BCB (taxa diaria) anualizada em base 252 sem arredondamento; SGS 4389 confere a taxa oficial publicada. O valor exibido preserva seis casas decimais.
+- Sem candle exato, dado atrasado, fonte divergente ou falha de validacao, o DXY nao e congelado como final.
 
-Fontes gratuitas (Yahoo/yfinance, AwesomeAPI, BCB, Mesa do Dólar) não
-são feed de execução — o painel mostra idade dos dados e falha de coleta
-em vez de fingir dado vivo. Pesos do score são hipótese inicial a
-calibrar com o log.
+Fontes de mercado sao dados de referencia, nao feed de execucao. O painel registra fonte, horario e falhas em vez de simular dado vivo.
 
 Agenda do dia e juros Brasil (08/12/2026): agenda Forex Factory
 (faireconomy) USD/BRL alto+médio relevante, estrelas ★★★/★★/★,
