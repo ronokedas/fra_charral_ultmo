@@ -146,7 +146,12 @@ function sourceValid(key,item,params,state){
   if(key==='TaxaDI')return src.includes('sgs 4389');
   if(key==='USDComercial')return src.includes('biquote usdbrl');
   if(key==='DiasDI')return src.includes('b3');
-  if(key==='DOLAnterior')return (src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('noticias agricolas')&&src.includes('b3')&&src.includes('fechamento 10/12/2026')&&src.includes('dolf27'));
+  if(key==='DOLAnterior'){
+    const brapi=src.match(/^brapi pro (dol[a-z]\d{2}) \| close \(last trade\) (\d{2}\/\d{2}\/\d{4})=/);
+    const brapiDate=String(params?.diaReferencia||'').trim();
+    const brapiValid=!!brapi&&brapi[2]===brapiDate;
+    return brapiValid||(src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('noticias agricolas')&&src.includes('b3')&&src.includes('fechamento 10/12/2026')&&src.includes('dolf27'));
+  }
   return false;
 }
 function renderBias(bias,agenda){
@@ -365,15 +370,15 @@ function renderParams(params,state){
     const dxyLabel=String(dxyItem?.source||'').toLowerCase().includes('manual')?'DXY manual \u00b7 provis\u00f3rio':params.dxyFinal?'DXY 08:55 final':dxyPrevious?`DXY ${params.dxyAnteriorData} provis\u00f3rio at\u00e9 08:55`:'DXY 08:55 pendente';
     meta.textContent=`Base ${params.diaReferencia||'\u2014'} \u00b7 preg\u00e3o ${params.diaOperacao||'\u2014'} \u00b7 coletado ${params.atualizadoEm||'\u2014'} \u00b7 ${dxyLabel}`;
   }
-  const defs=[['DOLAnterior','pts',0],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','preg\u00f5es',0]];
+  const defs=[['DOLAnterior','pts',1],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','preg\u00f5es',0]];
   $('#paramsGrid').innerHTML=defs.map(([key,unit,digits],i)=>{
     const item=items.find(x=>x.key===key),previous=key==='DXY0855'&&dxyPrevious;
     const valid=sourceValid(key,item,params,state)||previous;
     let value='AGUARDANDO VALIDA\u00c7\u00c3O',raw='',pendingClass='';
     if(valid){
       const n=parseFloat(item.value);
-      const display=(key==='DiasDI'||key==='DOLAnterior'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
-      value=key==='DXY0855'?signed(display,digits,''):(key==='DOLAnterior'||key==='USDComercial'?String(display):number(display,digits));raw=String(display);
+      const display=(key==='DiasDI'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
+      value=key==='DXY0855'?signed(display,digits,''):key==='DOLAnterior'?number(display,1):key==='USDComercial'?String(display):number(display,digits);raw=String(display);
     }else if(key==='DOLAnterior'){
       value='AGUARDANDO DOL CHEIO';pendingClass=' pending';
     }
@@ -415,7 +420,7 @@ function buildParamsClipboard(){
     'CHARRAL \u2014 PAR\u00c2METROS DI\u00c1RIOS',
     `Refer\u00eancia: ${params.diaReferencia||'\u2014'}`,
     `Preg\u00e3o: ${params.diaOperacao||'\u2014'}`,
-    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':String(Math.round(dol))+' pontos'}`,
+    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':number(dol,1)+' pontos'}`,
     `DXY0855: ${dxyText}`,
     `TaxaDI: ${di===null?'PENDENTE':number(di,3)+'% a.a.'}`,
     `USDComercial: ${usd===null?'PENDENTE':String(Math.round(usd))+' pontos'}`,
