@@ -6,12 +6,12 @@ Atualizado em 11/12/2026. Regra central: o CHARRAL não depende do Profit Pro ne
 
 | Campo | Fonte primária / alternativa | Regra de aceitação | Estado observado em 11/12/2026 |
 |---|---|---|---|
-| DOLAnterior | brapi.dev Pro `/futures/list` + `/futures/quote` + `/futures/historical`; Mesa do Dólar como fallback estrito | Descobrir contratos DOL vigentes; escolher o mais líquido por `trades` (desempate `volume`); histórico deve conter `close` na data exata. `close` é último negócio; `settlement` é armazenado apenas como metadado separado. Nunca WDO nem ajuste. Sem plano/chave/dado exato: null. | Integração implementada localmente; aguarda chave BRAPI_API_KEY com entitlement Pro e teste real. |
+| DOLAnterior | brapi.dev Pro `/futures/list` + `/futures/quote` + `/futures/historical`; Mesa do Dólar como fallback estrito | Descobrir contratos DOL vigentes; escolher o mais líquido por `trades` (desempate `volume`); histórico deve conter `close` na data exata. `close` é último negócio; `settlement` é armazenado apenas como metadado separado. Nunca WDO nem ajuste. Sem plano/chave/dado exato: null. | Código publicado no VPS (commit 86dd913); aguarda chave BRAPI_API_KEY com entitlement Pro e teste real. |
 | Extremos anteriores | Mesa do Dólar (contrato=WDO) ou brapi histórico WDO | Máxima/mínima do WDO no pregão exato; WDO é correto somente para estes extremos | brapi tem histórico EOD WDO; Mesa pode ficar stale |
 | USDComercial | Biquote USDBRL M5, candle fechado 16:55–17:00 BRT | Símbolo, data, timestamp exato, candle fechado e ticks positivos | **Validado** para 10/12: Biquote M5=5.78075 e Yahoo BRL=X na mesma vela=5.77970 (diferença 1,05 pontos); endpoint de tick ao vivo ainda respondeu HTTP 404 e não é usado para congelar o fechamento |
 | PTAX | Banco Central do Brasil — API Olinda | Referência oficial separada; nunca substitui o fechamento spot de 17h | API pública gratuita; disponível como referência separada |
 | TaxaDI | BCB SGS 12 (CDI diário), validada contra SGS 4389 (anual) | Mesma data nas duas séries; anualização base 252 conferida | API pública gratuita; HTTP 200 nas duas séries |
-| DiasDI | `expirationDate` do contrato DOL selecionado + calendário B3 | Contar pregões após a data operacional até o vencimento inclusive; feriados e dias sem sessão excluídos. Sem vencimento DOL validado: null. | Implementado localmente; aguarda teste real da expiração brapi. |
+| DiasDI | `expirationDate` do contrato DOL selecionado + calendário B3 | Contar pregões após a data operacional até o vencimento inclusive; feriados e dias sem sessão excluídos. Sem vencimento DOL validado: null. | Implementado no VPS; aguarda validação real da expiração retornada pela brapi Pro. |
 | DXY0855 | Biquote DXY M5; Yahoo DX-Y.NYB para conferência independente da mesma vela | Candle fechado 08:50–08:55 BRT e fechamento anterior; sem vela ou divergência, não congela | Biquote DXY OHLC respondeu HTTP 200; Yahoo DX-Y.NYB respondeu HTTP 200 nesta verificação |
 | Viés intermercado | Yahoo Finance/yfinance para os tickers do painel | Frescor por timestamp; cotação ausente/atrasada não pontua | Fonte pública sem chave, mas endpoint não oficial e sujeito a rate-limit |
 | Agenda Tier A | Biquote Calendar API | Eventos USD/BRL, impacto high/medium, horário exato para alertas T-15 | API pública gratuita; migrada para o endpoint documentado |
@@ -37,7 +37,7 @@ Atualizado em 11/12/2026. Regra central: o CHARRAL não depende do Profit Pro ne
 - brapi: futuros são recurso do plano Pro; sem token, endpoints de futuros aceitam somente WIN/WDO. DOL cheio só é aceito quando o token autoriza o plano Pro. A integração não assume entitlement: HTTP 401/403 mantém DOL indisponível e não usa cache para mascarar falta de autorização.
 - Yahoo Finance: endpoint consultado publicamente, mas não é API oficial documentada para este projeto; pode limitar requisições. Usar como conferência/fallback somente com validação de timestamp.
 
-## Integração brapi.dev — implementação local
+## Integração brapi.dev — implementação publicada
 
 - `BRAPI_API_KEY` é lida somente do ambiente do processo; não é gravada em código, HTML, cache, logs ou Git. `.env` permanece ignorado pelo Git; `docker-compose.yml` injeta a variável no container.
 - Cliente dedicado `brapi_client.py`: timeout de 15s; endpoints v2 documentados; cache JSON persistido em `/data/brapi_cache.json` com gravação atômica; TTL por endpoint; cache de contingência só é aceito após validação da data exata do pregão. HTTP 401/403 não usa cache; 429/5xx pode consultar cache, mas contrato/data/liquidez continuam sendo validados.
@@ -47,7 +47,7 @@ Atualizado em 11/12/2026. Regra central: o CHARRAL não depende do Profit Pro ne
 - `USDComercial` continua exigindo candle spot M5 exato 16:55–17:00 BRT e confirmação independente Yahoo da mesma vela. brapi `/currency` é PTAX e não substitui o spot comercial de 17h.
 - `DXY0855` continua exigindo candle exato 08:50–08:55 BRT e cross-check independente; a atualização não pode ser finalizada antes do fechamento da vela.
 - Calendário B3 2026 corrigido conforme publicação oficial: 24/12 e 31/12 sem sessão; 09/07 com pregão normal.
-- Estado local da implementação: `BRAPI_API_KEY` ainda não configurada no `.env`; portanto o acesso Pro e o valor DOL real ainda não foram comprovados. A publicação no VPS deve incluir a mesma variável no ambiente do container, sem expor o segredo.
+- Estado publicado em 11/12/2026: commit `86dd913` no VPS; container `charral-app` healthy; `compose.prod.yaml` injeta `BRAPI_API_KEY` no ambiente, mas a variável ainda está vazia no `.env` do VPS. Portanto, entitlement Pro e fechamento DOL real ainda não foram comprovados. DOLAnterior e DiasDI permanecem null e os níveis bloqueados até a chave válida ser configurada e a API confirmar contrato/data/close.
 
 ## Gate de uso operacional no VPS
 
