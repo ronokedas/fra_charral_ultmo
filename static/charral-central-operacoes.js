@@ -44,6 +44,7 @@ const S = {
   sound:true, voice:true, wakeLock:null, speaking:false, audio:null,
   alerts:[], unread:0, seenTouches:new Set(), approachArmed:new Map(),
   newsSent:new Set(), previousPrice:null, pollBusy:false, configBusy:false,
+  macroAlert:{direction:null,count:0,lastSnapshot:null,activeDirection:null},
   candles:[], tf:'1', chart:{chart:null,series:null,priceLines:[],dataCount:0,lastCandle:null,visibleRange:null}
 };
 const nowMs = () => S.serverMs===null ? null : S.serverMs+(performance.now()-S.serverPerf);
@@ -73,7 +74,7 @@ const renderAlerts = () => {
   if(badge) badge.textContent=S.unread?String(S.unread):'';
   if(!S.alerts.length){list.innerHTML='<div class="dr-empty">Nenhum alerta nesta sessão.</div>';return;}
   list.innerHTML=S.alerts.map(a=>{
-    const icon=a.type==='touch'?'i-target':a.type==='news'?'i-zap':a.type==='aprox'?'i-radio':'i-check';
+    const icon=a.type==='touch'?'i-target':a.type==='news'||a.type==='macro'?'i-zap':a.type==='aprox'?'i-radio':'i-check';
     return `<div class="al ${a.type}"><div class="al-ic"><svg class="ic"><use href="#${icon}"/></svg></div><div><div class="al-t">${escapeHtml(a.title)}</div><div class="al-m">${escapeHtml(a.message)}</div><div class="al-time">${escapeHtml(fmtTime(a.time))} BRT</div></div></div>`;
   }).join('');
 };
@@ -154,7 +155,7 @@ function sourceValid(key,item,params,state){
   }
   return false;
 }
-function renderBias(bias,agenda){
+function renderBias(bias,agenda,marketState){
   if(!bias) return;
   const score=parseFloat(bias.score)||0, sign=score>0?'+':score<0?'−':'';
   $('#scoreVal').innerHTML=escapeHtml(sign+Math.abs(score))+'<small> /100</small>';
@@ -174,7 +175,60 @@ function renderBias(bias,agenda){
     const ev=agenda.alert.event, end=(parseUtc(ev?.timeUtc)||nowMs())+5*60000;
     $('#suspendCount').textContent=countdown(Math.max(0,end-(nowMs()||end)));
   }
+  renderMacroAlert(bias,marketState,!!suspend);
   renderGroups(bias);
+}
+function renderMacroAlert(bias,marketState,suspended){
+  const card=$('#biasCard'),banner=$('#macroAlertBanner');
+  if(!card||!banner)return;
+  const macro=bias?.macroAlert||{},price=marketState?.price||{};
+  const collectorTime=parseServerTime(marketState?.updatedAt),currentTime=nowMs();
+  const collectorAge=collectorTime!==null&&currentTime!==null?(currentTime-collectorTime)/1000:Infinity;
+  const collectorFresh=!marketState?.quotesError&&collectorAge>=-5&&collectorAge<=45;
+  const marketConfirmed=collectorFresh&&price.confiavel===true&&price.mesa?.stale===false
+    &&finite(price.spotAgeSeconds)&&price.spotAgeSeconds>=0&&price.spotAgeSeconds<=60
+    &&Number.isFinite(parseFloat(price.estimadoWdo));
+  const qualified=macro.active===true&&marketConfirmed&&!suspended
+    &&marketState?.bcbFlag?.active!==true&&bias?.bcbFlag!==true;
+  const snapshot=String(marketState?.updatedAt||'');
+  if(!qualified){
+    if(S.macroAlert.activeDirection){
+      pushAlert('info','Alerta macro encerrado','A conflu\u00eancia perdeu os crit\u00e9rios ou a confirma\u00e7\u00e3o do mercado brasileiro.');
+    }
+    S.macroAlert={direction:null,count:0,lastSnapshot:snapshot||S.macroAlert.lastSnapshot,activeDirection:null};
+    card.classList.remove('macro-extreme-buy','macro-extreme-sell');
+    banner.classList.remove('on','buy','sell');
+    return;
+  }
+  const direction=macro.direction;
+  if(snapshot&&snapshot!==S.macroAlert.lastSnapshot){
+    if(S.macroAlert.direction!==direction){
+      if(S.macroAlert.activeDirection&&S.macroAlert.activeDirection!==direction){
+        pushAlert('info','Vi\u00e9s macro em revers\u00e3o','A dire\u00e7\u00e3o mudou; aguardando uma segunda atualiza\u00e7\u00e3o independente para confirmar.');
+      }
+      S.macroAlert.direction=direction;S.macroAlert.count=1;S.macroAlert.activeDirection=null;
+    }else S.macroAlert.count++;
+    S.macroAlert.lastSnapshot=snapshot;
+  }
+  const confirmed=S.macroAlert.count>=2;
+  if(confirmed&&S.macroAlert.activeDirection!==direction){
+    S.macroAlert.activeDirection=direction;
+    const title=direction==='buy'?'ALERTA MACRO - COMPRA FORTE':'ALERTA MACRO - VENDA FORTE';
+    const reasons=(macro.reasons||[]).join(' \u00b7 ')||'Conflu\u00eancia internacional e emergentes alinhada.';
+    const message=`Score ${macro.score}/100 - par ${macro.pairScore}/100 - ${reasons}. Confirme o contexto e os n\u00edveis antes de operar.`;
+    pushAlert('macro',title,message);
+    beep(direction==='buy'?[660,880,1175,880]:[1175,880,660,880],.18,.10);
+  }
+  const active=confirmed&&S.macroAlert.activeDirection===direction;
+  card.classList.toggle('macro-extreme-buy',active&&direction==='buy');
+  card.classList.toggle('macro-extreme-sell',active&&direction==='sell');
+  banner.classList.toggle('on',active);banner.classList.toggle('buy',active&&direction==='buy');
+  banner.classList.toggle('sell',active&&direction==='sell');
+  if(active){
+    $('#macroAlertTitle').textContent=direction==='buy'?'COMPRA FORTE - D\u00d3LAR':'VENDA FORTE - D\u00d3LAR';
+    $('#macroAlertMeta').textContent=`FOR\u00c7A ${macro.score>0?'+':''}${macro.score}/100 - RELATIVO ${macro.pairScore>0?'+':''}${macro.pairScore}/100 - CONCORD\u00c2NCIA ${macro.concordance}% - DADOS FRESCOS ${macro.freshPct}%`;
+    $('#macroAlertReasons').textContent=(macro.reasons||[]).join('  |  ');
+  }
 }
 function renderGroups(bias){
   const host=$('#groupsWrap');if(!host)return;
@@ -691,7 +745,7 @@ function updateChart(state){
 function renderState(state,initial=false){
   S.state=state;
   const parsed=parseServerTime(state.nowBrt);if(parsed!==null){S.serverMs=parsed;S.serverPerf=performance.now();}
-  renderClock();renderHeader(state);renderBias(state.bias,state.agenda);renderPar(state.bias);
+  renderClock();renderHeader(state);renderBias(state.bias,state.agenda,state);renderPar(state.bias);
   renderPanorama(state);renderPrice(state);renderLevels(state);renderExtremosVtc(state);
   renderParams(state.params,state);renderSummary(state.preOpen);renderAgenda(state);renderTicker(state);
   renderTouches(state.touches,initial);checkLevels(state);updateChart(state);

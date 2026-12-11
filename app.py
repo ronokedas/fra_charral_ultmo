@@ -35,6 +35,7 @@ warnings.filterwarnings("ignore")
 
 BRT = ZoneInfo("America/Sao_Paulo")
 UTC = timezone.utc
+MACRO_ALERT_ENABLED = os.environ.get("CHARRAL_MACRO_ALERT_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 try:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -154,6 +155,73 @@ def fetch_quotes():
         except Exception as e:
             print(f"[quotes] {ticker}: {e}", flush=True)
     return out
+
+
+def evaluate_macro_alert(rows, score, concordance, fresh_pct, pair, bcb_flag, now_brt):
+    """Extreme macro confluence filter; not a statistical probability."""
+    result = {
+        "active": False, "direction": None, "label": "SEM FOR\u00c7A EXTREMA",
+        "score": round(float(score or 0)),
+        "pairScore": pair.get("score") if pair else None,
+        "concordance": round(float(concordance or 0)),
+        "freshPct": round(float(fresh_pct or 0)),
+        "confirmations": [], "reasons": [],
+        "blockedReason": "Conflu\u00eancia abaixo dos crit\u00e9rios extremos.",
+    }
+    if not MACRO_ALERT_ENABLED:
+        result["blockedReason"] = "Radar em valida\u00e7\u00e3o hist\u00f3rica: alertas operacionais desativados."
+        return result
+    if bcb_flag:
+        result["blockedReason"] = "Leitura suspensa: atua\u00e7\u00e3o do BCB registrada."
+        return result
+    if now_brt is None or not (dtime(8, 55) <= now_brt.time() <= dtime(17, 30)):
+        result["blockedReason"] = "Fora da janela operacional de alertas (08:55\u201317:30 BRT)."
+        return result
+    if not pair or pair.get("score") is None:
+        result["blockedReason"] = "Sem leitura relativa EUR/USD e moedas emergentes."
+        return result
+
+    by_name = {row.get("name"): row for row in rows}
+
+    def fresh(row):
+        if not isinstance(row, dict):
+            return False
+        age = row.get("ageMin")
+        return bool(row.get("active") and not row.get("stale")
+                    and isinstance(age, (int, float)) and 0 <= age <= 15
+                    and row.get("contribution") is not None)
+
+    global_rows = [by_name.get("DXY"), by_name.get("EUR/USD")]
+    global_fresh = [row for row in global_rows if fresh(row)]
+    emerging_names = ("USD/MXN", "EUR/MXN", "EUR/BRL")
+    emerging_rows = [by_name.get(name) for name in emerging_names]
+    pair_score = float(pair.get("score") or 0)
+
+    for direction, label in ((1, "COMPRA FORTE"), (-1, "VENDA FORTE")):
+        aligned = [row for row in emerging_rows
+                   if fresh(row) and float(row.get("contribution") or 0) * direction > 0.15]
+        brazil = by_name.get("EUR/BRL")
+        gates = (
+            float(score or 0) * direction >= 70
+            and pair_score * direction >= 65
+            and float(concordance or 0) >= 75
+            and float(fresh_pct or 0) >= 90
+            and bool(global_fresh)
+            and len(aligned) >= 2
+            and fresh(brazil)
+            and float(brazil.get("contribution") or 0) * direction > 0.15
+        )
+        if gates:
+            names = [row["name"] for row in aligned]
+            result.update({
+                "active": True, "direction": "buy" if direction > 0 else "sell",
+                "label": label, "confirmations": names,
+                "reasons": [f"{row['name']} {float(row['change']):+.2f}%"
+                            for row in aligned if row.get("change") is not None],
+                "blockedReason": None,
+            })
+            return result
+    return result
 
 
 def compute_bias(quotes, now_brt, bcb_flag):
@@ -356,6 +424,9 @@ def compute_bias(quotes, now_brt, bcb_flag):
         favor = sorted([r for r in active_rows if (r["contribution"] > 0) == (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:3]
         against = sorted([r for r in active_rows if (r["contribution"] > 0) != (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:2]
 
+    macro_alert = evaluate_macro_alert(
+        rows, score, concordance, fresh_pct, pair, bcb_flag, now_brt
+    )
     return {
         "score": score,
         "label": label,
@@ -367,6 +438,7 @@ def compute_bias(quotes, now_brt, bcb_flag):
         "against": [reason(r) for r in against],
         "groups": groups,
         "pairEuropeMxn": pair,
+        "macroAlert": macro_alert,
         "signals": rows,
         "bcbFlag": bcb_flag,
     }
@@ -2795,27 +2867,81 @@ LOCK = threading.Lock()
 _last_score_log = 0.0
 
 
-def log_score(bias):
+def log_score(bias, collector_at=None):
     global _last_score_log
     now = time.time()
     if now - _last_score_log < 300 or bias is None:
         return
     _last_score_log = now
+    conn = None
     try:
         conn = sqlite3.connect(DATA_DIR / "sischarral.db")
         conn.execute(
             "CREATE TABLE IF NOT EXISTS score_log ("
             "ts TEXT, score INTEGER, label TEXT, concordance INTEGER, fresh_pct INTEGER)"
         )
+        captured_at = datetime.now(UTC).isoformat()
         conn.execute(
             "INSERT INTO score_log VALUES (?, ?, ?, ?, ?)",
-            (datetime.now(UTC).isoformat(), bias["score"], bias["label"],
+            (captured_at, bias["score"], bias["label"],
              bias["concordance"], bias["freshPct"]),
         )
+
+        # Shadow dataset: persist the full cross-market feature vector every 5 min.
+        # This is deliberately separate from score_log to preserve the old schema.
+        local_now = (
+            datetime.strptime(collector_at, "%d/%m/%Y %H:%M:%S BRT").replace(tzinfo=BRT)
+            if collector_at else datetime.now(BRT)
+        )
+        if local_now.weekday() < 5 and dtime(8, 0) <= local_now.time() <= dtime(18, 30):
+            with LOCK:
+                price = dict(STATE.get("price") or {})
+                quotes_error = STATE.get("quotesError")
+            mesa = price.get("mesa") or {}
+            macro = bias.get("macroAlert") or {}
+            signals = [
+                {key: row.get(key) for key in (
+                    "group", "name", "ticker", "weight", "direction", "kind",
+                    "price", "change", "change60", "contribution", "ageMin",
+                    "stale", "active", "effWeight",
+                )}
+                for row in bias.get("signals", [])
+            ]
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS macro_signal_log ("
+                "ts TEXT PRIMARY KEY, collector_at TEXT, score INTEGER, pair_score INTEGER, "
+                "concordance INTEGER, fresh_pct INTEGER, macro_active INTEGER, "
+                "macro_direction TEXT, macro_reason TEXT, confirmations_json TEXT, "
+                "signals_json TEXT NOT NULL, bcb_flag INTEGER, price_reliable INTEGER, "
+                "spot REAL, spot_timestamp TEXT, spot_age_seconds REAL, estimated_wdo REAL, "
+                "mesa_stale INTEGER, quotes_error TEXT, schema_version INTEGER NOT NULL)"
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO macro_signal_log VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    captured_at, collector_at or local_now.strftime("%d/%m/%Y %H:%M:%S BRT"),
+                    bias.get("score"), (bias.get("pairEuropeMxn") or {}).get("score"),
+                    bias.get("concordance"), bias.get("freshPct"),
+                    1 if macro.get("active") else 0, macro.get("direction"),
+                    macro.get("blockedReason"),
+                    json.dumps(macro.get("confirmations") or [], ensure_ascii=False),
+                    json.dumps(signals, ensure_ascii=False, separators=(",", ":")),
+                    1 if BCB_FLAG.get("active") else 0,
+                    1 if price.get("confiavel") is True else 0,
+                    price.get("spot"), price.get("spotTimestamp"),
+                    price.get("spotAgeSeconds"), price.get("estimadoWdo"),
+                    1 if mesa.get("stale") is True else 0,
+                    quotes_error, 1,
+                ),
+            )
         conn.commit()
-        conn.close()
     except Exception as e:
+        if conn:
+            conn.rollback()
         print(f"[db] {e}", flush=True)
+    finally:
+        if conn:
+            conn.close()
 
 
 def collector_loop():
@@ -2825,7 +2951,7 @@ def collector_loop():
             quotes = fetch_quotes()
             if quotes:
                 bias = compute_bias(quotes, now_brt, BCB_FLAG["active"])
-                log_score(bias)
+                log_score(bias, now_brt.strftime("%d/%m/%Y %H:%M:%S BRT"))
                 with LOCK:
                     STATE["bias"] = bias
                     STATE["updatedAt"] = now_brt.strftime("%d/%m/%Y %H:%M:%S BRT")

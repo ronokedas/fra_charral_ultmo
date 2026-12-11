@@ -6,3 +6,6 @@ data/
 params_frozen.json
 config.json
 alert_sent.json
+# Macro alert research: raw market data and local DB copies are never committed.
+artifacts/backtest/yahoo-59d-5m.json.gz
+artifacts/backtest/sischarral-readonly-copy.db

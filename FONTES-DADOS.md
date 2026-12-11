@@ -107,3 +107,17 @@ A area administrativa permite sobrescrever DOLAnterior, DXY0855, TaxaDI, USDCome
 ### Publicacao de parametros manuais - VPS 11/12/2026
 
 Commit `9070d84` publicado por fast-forward. Configuracoes protegidas agora permitem DOLAnterior, DXY0855, TaxaDI, USDComercial e DiasDI; sobrescritas persistem em `/data/config.json`, valem somente para o pregao atual, sao marcadas MANUAL e podem ser limpas para retornar ao automatico. DOL exige tick de 0.5; DiasDI exige inteiro; backend rejeita valores invalidos e usa escrita atomica. A VPS foi publicada sem copiar dados locais ou criar sobrescritas manuais na producao. No estado da verificacao, `DOLAnterior=null` e `levels=null` por ausencia de fechamento DOL cheio validado; esse bloqueio e intencional.
+
+
+## Gate de alerta macro extremo - 11/12/2026
+
+O alerta macro extremo reutiliza exclusivamente os sinais ja calculados pelo motor cambial. USD/MXN, EUR/MXN e EUR/BRL devem estar ativos, nao stale e com idade <=15 minutos; pelo menos dois precisam apontar para a mesma direcao, e EUR/BRL e obrigatorio. DXY ou EUR/USD precisa fornecer ao menos um sinal global fresco. Score total >=70, score relativo do par >=65, concordancia >=75% e freshPct >=90%. BCB inativo e janela 08:55-17:30 BRT.
+
+A interface so dispara se o coletor nao reportar erro e `updatedAt` tiver entre -5 e 45 segundos de idade; o gate de preco brasileiro tambem exige `price.confiavel=true`, Mesa nao stale, spotAgeSeconds entre 0 e 60 e `estimadoWdo` finito. Sao necessarias duas atualizacoes distintas do coletor. A UI pisca e toca o som uma vez por episodio; nao envia WhatsApp. USD/RUB nao integra o gatilho enquanto nao houver fonte ativa validada. Os thresholds sao filtros heur?sticos conservadores, nao probabilidade calibrada; validar em historico antes de publicar VPS.
+
+
+## Macro alert historical validation and shadow collector - 2026-12-11
+
+Historical M5 data came from Yahoo Finance Chart API (22 symbols, last 59 days), an unofficial public feed. The USD/BRL target used Yahoo BRL=X, an indicative spot proxy; it is not the B3 DOL/WDO contract. The backtest cannot reconstruct BCB intervention, exact data publication timestamps, Mesa/B3 price-quality gate or execution costs. Only one extreme episode appeared, which is insufficient to validate thresholds. Therefore CHARRAL_MACRO_ALERT_ENABLED defaults to 0 and operational alerts remain disabled.
+
+The macro_signal_log collector stores the full M5 signal vector every 5 minutes on weekdays 08:00-18:30 BRT, including overall and relative scores, concordance, freshness, BCB flag, collector errors and price reliability/spot/Mesa timestamps. This is shadow research data, not a market feed redistribution or B3 confirmation.

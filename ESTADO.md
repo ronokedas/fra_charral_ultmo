@@ -237,3 +237,87 @@ Próximo passo: validar exchangerate.dev durante o pregão em janela alinhada co
 - Playwright publico: `artifacts/homologacao/brapi-vps-1920x1080.png`, `brapi-vps-1366x768.png`, `brapi-vps-390x844.png`; zero overflow; zero console errors; zero HTTP errors; chart 7 canvases; interacoes de timeframe, drawer e accordion PASS.
 - Estado real do VPS: DOLAnterior=null; DiasDI=null; levelsAvailable=false; manualParams.active=false. Logs mostram brapi key ausente, Mesa DOLF27 stale de 09/12 rejeitada, Biquote USDBRL 404/Yahoo BRL=X stale rejeitados. Sem traceback novo. Bloqueio e correto ate chave Pro e dados de DOL cheios verificaveis.
 - Proximo passo unico: usuario rotaciona a chave no painel brapi e disponibiliza a nova chave por entrada segura para configurar no `.env` do VPS; depois reiniciar somente `charral-app`, confirmar entitlement Pro e dados reais. Nao enviar token pelo chat.
+
+## Cadastro protegido da chave BRAPI no painel — 11/12/2026 09:13 BRT
+
+- Implementado campo de senha "BRAPI · Dados Pro do DOL" dentro da área administrativa autenticada. Campo nunca é preenchido com a chave existente; ao salvar, limpa o input e exibe apenas estado configurado.
+- Nova rota POST /api/config/brapi-key exige Basic Auth administrativo, valida tamanho/formato, grava atomicamente em /data/secrets/brapi_api_key com chmod 0700 no diretório e 0600 no arquivo. Resposta não contém a credencial. GET /api/config expõe somente brapiApiKeyConfigured (boolean).
+- brapi_client.py lê BRAPI_API_KEY do ambiente primeiro e, se vazio, lê arquivo server-side dinamicamente. Cache guarda apenas respostas públicas; segredo não é persistido no banco, frontend ou logs.
+- Backup local: backups/brapi-admin-20261211_090817/ (4 arquivos de código/UI).
+- QA local: python -m py_compile app.py brapi_client.py PASS; unittest discover PASS (7/7); node --check static/charral-central-operacoes.js PASS; git diff --check PASS; Docker build/up PASS; /health HTTP 200. POST sem autenticação HTTP 401; GET /api/config sem autenticação HTTP 401.
+- Teste autenticado local com credencial de QA lida silenciosamente do .env: login PASS; POST protegido PASS; GET devolveu apenas booleano; resposta sem segredo PASS. Token fictício temporário usado só para teste foi zerado no volume local; arquivo resultante tamanho 0, status configurado false.
+- Commit 7771ce5 "Add protected BRAPI key settings" enviado a origin/main.
+- Backup VPS antes do deploy: /home/ubuntu/backups/charral/brapi-admin-20261211T1215Z/project-before.tgz SHA256 029616373374e425b154d292e2a71e4f1ca13bada0285df8b9f3b37079ad6c42; data-before.tgz SHA256 ea203a0003e3246aaa8c30c876990a619d2b0beda3cf16067fb6ad94e1b7f664.
+- Deploy VPS via git pull --ff-only e docker compose -f compose.prod.yaml up -d --build; commit remoto 7771ce5; container healthy. Público: /health HTTP 200; /api/state HTTP 200 (469426 bytes); /api/config sem auth HTTP 401; HTML HTTP 200 contendo campo; JS HTTP 200 contendo rota. /data/secrets/brapi_api_key ausente/vazio, nenhuma chave foi configurada. Logs indicam BRAPI_API_KEY missing e gate DOL bloqueado corretamente.
+- Playwright não estava instalado no ambiente local, portanto QA visual não foi executado nesta etapa. O campo está publicado e pronto para receber chave nova via painel protegido; autorização Pro e dados DOL reais dependem da nova chave.
+
+
+F7 — Chave BRAPI cadastrada e integração Pro validada — 11/12/2026 09:17 BRT
+status: ATIVO_VALIDADO; usuário confirmou cadastro no painel administrativo CHARRAL.
+production: arquivo /data/secrets/brapi_api_key presente e não vazio; segredo não foi lido nem exibido. Logs confirmam BRAPI Pro DOL futures enabled implicitamente por consulta bem-sucedida, sem HTTP 401/403.
+real_data: DOLF27 close (last trade) de 10/12/2026 = 5799.5; settlement 5790.2280 mantido separado; trades=26072; volume=271080; vencimento 04/01/2027. DiasDI=12 pregões (calendário B3).
+params 11/12: DOLAnterior=5799.5; DXY0855=-0.51%; TaxaDI=13.6499893153% a.a.; USDComercial=5780.75; DiasDI=12. Fonte e data presentes no /api/state.
+levels: Preço Justo=5788.1; MaxDol=5801.3; MinDol=5753.3; abertura=5769.9; aguardandoDxy=false; provisorio=false; basis=19; F10 ajuste=24; dias úteis ano=253.
+market extents: maximaAnterior=5805.0; minimaAnterior=5719.5 via brapi WDOF27 mini (fallback) de 10/12; claramente distinto do DOL cheio DOLF27. Não rotular como DOL cheio.
+checks: /api/state HTTP 200; atualizadoEm 11/12/2026 09:16 BRT; DOL/contrato atualizado por retry brapi/Mesa. Produção /health HTTP 200 e container healthy. Unittest local 7/7 pass.
+next: observar próximo ciclo de atualização e validar visualmente o gráfico/linhas, se solicitado; dados Pro já operacionais. Não imprimir nem registrar conteúdo do segredo.
+
+## Diagnostico — usuario relata site desatualizado com VPS online (11/12/2026 09:22 BRT)
+
+- Sintoma/fingerprint: CHARRAL_PUBLIC_PAGE_APPEARS_STALE_WHILE_VPS_HEALTHY.
+- Preflight local: `docker compose ps` mostrou `sischarral-app` Up/healthy em 127.0.0.1:8091; `/health` HTTP 200 e JSON `{"ok":true}`; logs locais sem erro novo.
+- VPS via SSH: HEAD `7771ce5`; `charral-app` running/healthy; volume `charral-data:/data`; compose preservado. `/health` público HTTP 200.
+- Comparação criptográfica de artefatos locais x públicos: `static/index.html` SHA256 `65CDE97765BBAC625CE070055778AC99265F0C807428AFD71335EFBAA8E6D19D` = resposta `/` pública; `static/charral-central-operacoes.js` SHA256 `6ABB8CE052C892B9909352796B6CC77B7B7AD59A7B728A9365274C62ECC6C54C` = `/charral-central-operacoes.js` pública; `static/lightweight-charts.js` SHA256 `C46C8CF0ECE6DBB2C827220AC3C4F530B839766B3F87EC604C6E4A4587F48CBD` = `/lightweight-charts.js` pública. As três rotas públicas retornaram HTTP 200; HTML contém BRAPI admin e Central v2.
+- BRAPI em produção: `/data/secrets/brapi_api_key` presente, não vazio, mode 600; variável de ambiente também definida. Logs mostram início sem chave em 12:11:57Z e consulta Pro bem-sucedida às 12:16:59Z, DOLF27 close=5799.5. Segredo nunca lido/exibido.
+- `/api/state` público HTTP 200, atualizado 11/12/2026 09:22 BRT; params: DOLAnterior=5799.5, DXY0855=-0.51, TaxaDI=13.6499893153, USDComercial=5780.75, DiasDI=12; níveis: Preço Justo=5788.1, MaxDol=5801.3, MinDol=5753.3, Abertura=5769.9. Spot=5745.1 recente mas `confiavel=false`; Mesa DOLF27 stale permanece rejeitada. Extremos D-1 identificados como WDO mini: max 5805.0/min 5719.5.
+- `git status`: branch main alinhada a origin/main em `7771ce5`; apenas ESTADO.md modificado e backups/artifacts untracked, sem código pendente para deploy. VPS HEAD também `7771ce5`.
+- Conclusão técnica: não há divergência de deploy/arquivos entre local e produção. Hipótese restante para a tela do usuário mostrar versão anterior é documento já aberto no navegador antes do deploy/cache da aba. Resposta pública envia Cache-Control no-store, portanto solicitar recarga forçada (Ctrl+Shift+R) e confirmar qual painel/valor continua antigo se persistir.
+- QA visual Playwright não executado nesta retomada: pacote Playwright não está instalado/resolvido no repositório local (`require.resolve` indisponível). Não alegar screenshot novo.
+- Último comando SSH/PowerShell exit 0; container healthy; comparação SHA256 exata confirmada. Nenhum código, serviço, banco ou volume foi alterado.
+- Próximo passo: usuário executar Ctrl+Shift+R na aba pública; se persistir, identificar visualmente o elemento específico divergente para nova reprodução. Não fazer redeploy sem divergência de artefatos ou alteração de código comprovada.
+
+
+## Correção UI DOLAnterior BRAPI Pro — 11/12/2026 09:32 BRT
+
+- Sintoma confirmado: API pública entregava `DOLAnterior=5799.5` com origem `brapi Pro DOLF27`, referência 10/12/2026, mas o painel exibia `AGUARDANDO DOL CHEIO`. Causa raiz: `sourceValid()` no frontend só aceitava Mesa do Dólar ou uma origem Notícias Agrícolas com data hardcoded; não reconhecia a nova fonte BRAPI Pro. A apresentação também arredondava DOLAnterior para inteiro e escondia o tick de 0,5.
+- Correção cirúrgica em `static/charral-central-operacoes.js`: validação BRAPI Pro aceita somente símbolo DOL cheio (`DOL?YY`), `close (last trade)` e data exatamente igual a `params.diaReferencia`; WDO mini e data divergente são rejeitados. DOLAnterior passa a ser exibido com 1 casa decimal e o clipboard preserva a precisão de 0,5.
+- Backup local antes da edição: `static/charral-central-operacoes.js.bak-dol-brapi-ui-20261211-092645`; SHA-256 original e backup iguais: `6ABB8CE052C892B9909352796B6CC77B7B7AD59A7B728A9365274C62ECC6C54C`.
+- Testes unitários ad hoc via Node: BRAPI DOLF27 D-1 aceito; data diferente rejeitada; WDOF27 rejeitado para DOLAnterior; operação antiga rejeitada; apresentação pt-BR de 5799.5 como `5.799,5` — 5/5 PASS. `node --check static/charral-central-operacoes.js` PASS; `git diff --check` PASS.
+- Commit `3d9a55a` (`Accept BRAPI Pro DOL close in dashboard`) enviado a `origin/main`; VPS atualizado com `git pull --ff-only` e `docker compose -f compose.prod.yaml up -d --build`; build e recriação do container concluídos. Rollback do código disponível pelo commit anterior `7771ce5`; volume de dados não foi alterado nesta correção.
+- Produção após deploy: container `charral-app` Up/healthy; `/health` HTTP 200; `/api/state` mantém referência 10/12/2026 e DOLAnterior 5799.5 de `brapi Pro DOLF27 | close (last trade)`, separado do settlement 5790.2280. `levels` presentes: abertura 5769.9, preço justo 5788.1, máxima 5801.3, mínima 5753.3; `DiasDI=12`.
+- Hash SHA-256 do JS local igual ao JS público: `EA6508FB533522D419CDE7CC1005ACE4B1B8E2B401E414A0C232075B53B900BF`.
+- QA Playwright headless público em 1920x1080, 1366x768 e 390x844: homepage HTTP 200; painel mostra `5.799,5 pts` e badge `FECHAMENTO D-1`; não mostra `AGUARDANDO DOL CHEIO`; API confirma 5799.5 e data 10/12; sem overflow horizontal nas três viewports; zero erros de console/page e zero respostas HTTP >=400. Screenshots: `artifacts/homologacao/dol-brapi-vps-1920.png`, `dol-brapi-vps-1920-playwright.png`, `dol-brapi-vps-1366.png`, `dol-brapi-vps-390.png`.
+- Limitação de backup: não foi criado novo tar integral do volume VPS nesta fase; somente o arquivo local alterado foi copiado e verificado. O deploy foi exclusivamente de código frontend; volume e dados de produção não foram alterados. O código anterior permanece recuperável no commit `7771ce5`.
+- Estado: CONCLUÍDO para correção de apresentação/validação DOLAnterior. Não houve alteração na fórmula de paridade nem nos valores da base diária.
+
+- QA complementar de renderização: Playwright confirmou as quatro linhas diárias na interface (MaxDol 5.801,3; Abertura 5.769,9; Preço Justo 5.788,1; MinDol 5.753,3) e 7 canvases do gráfico TradingView — PASS.
+
+
+## Alerta macro extremo - 11/12/2026 10:08 BRT
+
+- Implementado no motor existente `compute_bias`: novo `macroAlert`, sem segundo score paralelo e sem alterar o calculo geral, o par Europa x USD/MXN, parametros diarios, Preco Justo, MaxDol, MinDol ou VTC.
+- Filtro conservador: score geral >=70; score relativo >=65; concordancia >=75%; dados frescos >=90%; pelo menos 2 sinais emergentes alinhados entre USD/MXN, EUR/MXN e EUR/BRL, com EUR/BRL obrigatorio; ao menos um sinal global DXY/EUR/USD ativo e com idade <=15 min; BCB inativo; horario 08:55-17:30 BRT.
+- UI exige adicionalmente sem `quotesError`, `updatedAt` do coletor entre -5 e 45 segundos, `price.confiavel=true`, Mesa nao stale, spotAgeSeconds entre 0 e 60 e estimadoWdo numerico. O alerta espera dois `updatedAt` distintos do coletor; repeticoes do mesmo snapshot nao contam nem repetem o som.
+- Interface: preservado o card existente `#biasCard`, sua posicao, gauge, grupos, cores, tipografia e ordem de cards. Somente um banner interno persistente e estados pulsantes verde/vermelho foram adicionados. O som usa o `AudioContext`/toggle existente e toca uma sequencia uma vez por episodio. Entrada registrada no historico de alertas. Sem WhatsApp para esta confluencia. Toast removido para nao cobrir o banner em viewport mobile.
+- Nao ha uso de USD/RUB no gatilho: nao existe fonte ativa validada para esse simbolo no motor atual; nao inventar cotacao nem derivar sinal.
+- Backup dos arquivos de codigo e documentacao: `backups/macro-extreme-alert-20261211_095040/`; hashes dos tres arquivos originais registrados em `manifest.json`.
+- QA: `python -m pytest -q` = 19 passed; `python -m py_compile app.py tests/test_macro_alert.py` PASS; `node --check static/charral-central-operacoes.js` PASS; `git diff --check` PASS. Playwright simulou compra e venda fortes, verificou animacao, 4 osciladores uma unica vez, ausencia de repeticao, encerramento ao perder confluencia, sem erros JS/HTTP. Viewports 1920x1080, 1366x768 e 390x844 sem overflow; texto pt-BR verificado.
+- Capturas homologadas: `artifacts/homologacao/macro-alert-final-1920.png`, `macro-alert-final-1366.png`, `macro-alert-final-390.png`.
+- Feed real no teste nao ativou o alerta (score -3, par 37, `price.confiavel=false`); comportamento correto, sem falso alerta. Container local healthy; `/health` e `/api/state` HTTP 200.
+- Escopo: implementado e homologado somente local. Nenhum commit, push ou deploy VPS. Limiares sao filtros conservadores, nao probabilidade estatistica; backtest/calibracao historica permanece pendente antes de publicacao/uso operacional.
+
+
+## Macro alert backtest and shadow mode - 2026-12-11
+
+- Yahoo Finance Chart API M5 history, 59-day window (2026-10-13 to 2026-12-11), 22 symbols, zero fetch errors; 43 sessions and 4,182 eligible timestamps.
+- Reconstruction uses only closed M5 candles available at decision time. Confirmation requires two consecutive M5 observations; outcome clock starts at the second candle.
+- Original thresholds frozen: overall score >=70, relative score >=65, concordance >=75%, freshness >=90%, two aligned emerging signals with EUR/BRL mandatory, plus fresh DXY/EURUSD.
+- Result: 3 active bars, 1 episode; train 0, validation 1, out-of-sample 0. Single episode on 2026-11-18, BUY, score 70, relative 96, concordance 80%; USD/BRL spot proxy returns: 15m 0.00000%, 30m +0.03410%, 60m -0.26941%. Sample is inconclusive.
+- Train-only exploration: 60/55/65 produced 2 episodes; 55/50/60 produced 3. No threshold approved; no tuning on validation/OOS.
+- Limitations: Yahoo is unofficial; BRL=X is indicative spot, not B3 futures; no historical BCB intervention, exact publication timestamps, Mesa/B3 price gate, spread or slippage. Not an execution backtest or probability estimate.
+- Safety: CHARRAL_MACRO_ALERT_ENABLED defaults to 0. Operational sound and alert remain disabled until future validation. No WhatsApp.
+- Shadow logger writes complete 21-signal vector, overall/relative scores, freshness, BCB, price reliability, spot timestamp and collector errors to persistent SQLite table macro_signal_log every 5 minutes on weekdays 08:00-18:30 BRT. Existing score_log schema remains unchanged.
+- Tests: python -m pytest -q = 21 passed; py_compile PASS; node --check PASS; docker compose config PASS; local build and container healthy; /health and /api/state HTTP 200; macro active=false with explicit validation reason. Local SQLite table created and rows persisted (latest 10:51:34 BRT, score 5, relative 38, price unreliable, Mesa stale).
+- Playwright: synthetic buy/sell PASS; sound starts once; alert clears on invalidation; stale collector/error does not alert. Viewports 1920/1366/390 have no horizontal overflow; pt-BR Unicode PASS.
+- Pre-edit backup: C:\Users\ronok\Backups\CHARRAL\macro-shadow-20261211_104500 (8 files, SHA256 verified). Local SQLite copy and raw Yahoo history are excluded from Git.
+- Release scope: shadow collection only; operational alert remains disabled. User authorized VPS deployment; VPS backup/restore and deployment are still pending.

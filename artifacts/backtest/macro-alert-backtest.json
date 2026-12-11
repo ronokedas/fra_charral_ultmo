@@ -1,0 +1,189 @@
+{
+  "provider": "Yahoo Finance chart API (unofficial public feed)",
+  "interval": "5m",
+  "periodStart": "2026-10-13T13:30:00+00:00",
+  "periodEnd": "2026-12-11T13:30:00+00:00",
+  "fetchedAt": "2026-12-11T13:39:58+00:00",
+  "symbolBars": {
+    "DX-Y.NYB": 11140,
+    "JPY=X": 12166,
+    "EURUSD=X": 12210,
+    "MXN=X": 12140,
+    "EURMXN=X": 12212,
+    "EURBRL=X": 7933,
+    "ZAR=X": 12084,
+    "CLP=X": 4521,
+    "COP=X": 4158,
+    "ZF=F": 11383,
+    "ZN=F": 11387,
+    "ES=F": 11368,
+    "NQ=F": 11366,
+    "^VIX": 6604,
+    "^STOXX50E": 4372,
+    "^GDAXI": 4373,
+    "^HSI": 2940,
+    "EWZ": 3240,
+    "BZ=F": 10942,
+    "ZS=F": 8640,
+    "VALE": 3240,
+    "BRL=X": 5843
+  },
+  "errors": {},
+  "sampleDates": 43,
+  "dateSplits": {
+    "trainEnd": "2026-11-11",
+    "validationEnd": "2026-11-26",
+    "testStart": "2026-11-27",
+    "testEnd": "2026-12-11"
+  },
+  "evaluationBars": 4182,
+  "eligibleEpisodes": 1,
+  "episodes": [
+    {
+      "epoch": 1795031100,
+      "direction": 1,
+      "score": 70,
+      "pair": 96,
+      "concordance": 80,
+      "date": "2026-11-18",
+      "split": "validacao",
+      "outcomes": {
+        "15": {
+          "returnPct": 0.0,
+          "signedPct": 0.0,
+          "hit": false
+        },
+        "30": {
+          "returnPct": 0.034100449810470224,
+          "signedPct": 0.034100449810470224,
+          "hit": true
+        },
+        "60": {
+          "returnPct": -0.26941306735090986,
+          "signedPct": -0.26941306735090986,
+          "hit": false
+        }
+      }
+    }
+  ],
+  "results": {
+    "treino": {
+      "15": {
+        "n": 0
+      },
+      "30": {
+        "n": 0
+      },
+      "60": {
+        "n": 0
+      }
+    },
+    "validacao": {
+      "15": {
+        "n": 1,
+        "hitRatePct": 0.0,
+        "meanSignedPct": 0.0,
+        "medianSignedPct": 0.0,
+        "meanAbsMovePct": 0.0
+      },
+      "30": {
+        "n": 1,
+        "hitRatePct": 100.0,
+        "meanSignedPct": 0.0341,
+        "medianSignedPct": 0.0341,
+        "meanAbsMovePct": 0.0341
+      },
+      "60": {
+        "n": 1,
+        "hitRatePct": 0.0,
+        "meanSignedPct": -0.26941,
+        "medianSignedPct": -0.26941,
+        "meanAbsMovePct": 0.26941
+      }
+    },
+    "fora_da_amostra": {
+      "15": {
+        "n": 0
+      },
+      "30": {
+        "n": 0
+      },
+      "60": {
+        "n": 0
+      }
+    }
+  },
+  "baseline": {
+    "treino": {
+      "15": {
+        "n": 2029,
+        "upRatePct": 48.6,
+        "meanReturnPct": -0.00311
+      },
+      "30": {
+        "n": 2026,
+        "upRatePct": 49.5,
+        "meanReturnPct": -0.00477
+      },
+      "60": {
+        "n": 2026,
+        "upRatePct": 50.1,
+        "meanReturnPct": -0.00478
+      }
+    },
+    "validacao": {
+      "15": {
+        "n": 1071,
+        "upRatePct": 54.6,
+        "meanReturnPct": 0.00141
+      },
+      "30": {
+        "n": 1070,
+        "upRatePct": 56.8,
+        "meanReturnPct": -3e-05
+      },
+      "60": {
+        "n": 1058,
+        "upRatePct": 59.4,
+        "meanReturnPct": 0.0013
+      }
+    },
+    "fora_da_amostra": {
+      "15": {
+        "n": 1042,
+        "upRatePct": 53.2,
+        "meanReturnPct": 0.00861
+      },
+      "30": {
+        "n": 1039,
+        "upRatePct": 54.1,
+        "meanReturnPct": 0.01715
+      },
+      "60": {
+        "n": 1033,
+        "upRatePct": 54.9,
+        "meanReturnPct": 0.03599
+      }
+    }
+  },
+  "limitations": [
+    "Yahoo Finance intraday history is unofficial and may be revised or missing.",
+    "BRL=X is an indicative spot proxy, not the B3 DOL/WDO futures contract.",
+    "Historical BCB intervention flags and exact data publication timestamps are unavailable; the BCB suspension gate is not reconstructed.",
+    "The historical price-quality gate (B3 Mesa fresh + spot age <=60s + estimated WDO) cannot be replayed from Yahoo FX candles; results evaluate the macro gate only.",
+    "The implementation waits for two 5-minute observations here; the UI currently receives collector refreshes every 25 seconds, which are not necessarily independent market candles.",
+    "No spread, slippage or transaction costs are included; this measures directional association, not a tradable strategy."
+  ],
+  "rawActiveBars": 3,
+  "rawActiveDates": 1,
+  "gates": {
+    "score": 70,
+    "pairScore": 65,
+    "concordance": 75,
+    "freshPct": 90,
+    "emergingConfirmations": 2,
+    "eurBrlMandatory": true,
+    "globalFresh": true,
+    "twoConsecutiveFiveMinuteObservations": true
+  }
+}

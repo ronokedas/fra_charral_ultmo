@@ -231,6 +231,21 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 
 /* ═══════════════ CARD VIÉS (gauge) ═══════════════ */
 #biasCard{background:linear-gradient(150deg,#12202e,var(--deep) 60%);overflow:hidden}
+#biasCard.macro-extreme-buy{outline:2px solid var(--green);outline-offset:1px;animation:macro-buy-pulse 1.25s ease-in-out infinite}
+#biasCard.macro-extreme-sell{outline:2px solid var(--red);outline-offset:1px;animation:macro-sell-pulse 1.25s ease-in-out infinite}
+@keyframes macro-buy-pulse{0%,100%{box-shadow:0 0 0 1px rgba(58,223,124,.18),0 0 12px rgba(58,223,124,.12)}50%{box-shadow:0 0 0 4px rgba(58,223,124,.62),0 0 30px rgba(58,223,124,.38)}}
+@keyframes macro-sell-pulse{0%,100%{box-shadow:0 0 0 1px rgba(255,92,108,.18),0 0 12px rgba(255,92,108,.12)}50%{box-shadow:0 0 0 4px rgba(255,92,108,.65),0 0 30px rgba(255,92,108,.4)}}
+.macro-alert-banner{display:none;margin-top:14px;padding:12px 14px;border:1px solid var(--line2);border-radius:10px;background:var(--surface2)}
+.macro-alert-banner.on{display:block;animation:macro-banner-pulse 1.05s ease-in-out infinite}
+.macro-alert-banner.buy{border-color:var(--green);background:rgba(58,223,124,.12)}
+.macro-alert-banner.sell{border-color:var(--red);background:rgba(255,92,108,.12)}
+.macro-alert-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.macro-alert-head span{font:600 10px var(--fm);letter-spacing:.13em;color:var(--muted)}
+.macro-alert-head b{font:700 16px var(--fm);color:var(--ink)}
+.macro-alert-meta{margin-top:6px;font:600 10px var(--fm);letter-spacing:.04em;color:var(--ink)}
+.macro-alert-reasons{margin-top:5px;font-size:11px;color:var(--muted);line-height:1.5}
+@keyframes macro-banner-pulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.55)}}
+@media(prefers-reduced-motion:reduce){#biasCard.macro-extreme-buy,#biasCard.macro-extreme-sell,.macro-alert-banner.on{animation:none}}
 #biasCard .glow{position:absolute;top:-60px;right:-60px;width:220px;height:220px;border-radius:50%;
   background:radial-gradient(circle,rgba(45,212,191,.14),transparent 70%);pointer-events:none}
 .gauge-wrap{position:relative;width:260px;max-width:100%;margin:4px auto 0}
@@ -657,6 +672,11 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <div class="drivers">
       <div class="driver"><svg class="ic up"><use href="#i-up"/></svg><span class="d-lbl">A FAVOR</span><span class="d-val" id="driversFor">Aguardando sinais reais do motor.</span></div>
       <div class="driver"><svg class="ic dn"><use href="#i-dn"/></svg><span class="d-lbl">CONTRA</span><span class="d-val" id="driversAgainst">Aguardando sinais reais do motor.</span></div>
+    </div>
+    <div id="macroAlertBanner" class="macro-alert-banner" role="alert" aria-live="assertive" aria-atomic="true">
+      <div class="macro-alert-head"><span>CHARRAL &#183; ALERTA MACRO &#183; FOR&#199;A EXTREMA</span><b id="macroAlertTitle">&#8212;</b></div>
+      <div class="macro-alert-meta" id="macroAlertMeta"></div>
+      <div class="macro-alert-reasons" id="macroAlertReasons"></div>
     </div>
     <p class="note" style="margin-top:12px">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</p>
     <div id="biasSuspend"><div class="box">
