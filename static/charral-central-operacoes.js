@@ -377,8 +377,8 @@ function renderParams(params,state){
     let value='AGUARDANDO VALIDA\u00c7\u00c3O',raw='',pendingClass='';
     if(valid){
       const n=parseFloat(item.value);
-      const display=(key==='DiasDI'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
-      value=key==='DXY0855'?signed(display,digits,''):key==='DOLAnterior'?number(display,1):key==='USDComercial'?String(display):number(display,digits);raw=String(display);
+      const display=key==='DOLAnterior'?Math.trunc(n):(key==='DiasDI'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
+      value=key==='DXY0855'?signed(display,digits,''):key==='DOLAnterior'?String(display):key==='USDComercial'?String(display):number(display,digits);raw=String(display);
     }else if(key==='DOLAnterior'){
       value='AGUARDANDO DOL CHEIO';pendingClass=' pending';
     }
@@ -420,7 +420,7 @@ function buildParamsClipboard(){
     'CHARRAL \u2014 PAR\u00c2METROS DI\u00c1RIOS',
     `Refer\u00eancia: ${params.diaReferencia||'\u2014'}`,
     `Preg\u00e3o: ${params.diaOperacao||'\u2014'}`,
-    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':number(dol,1)+' pontos'}`,
+    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':String(Math.trunc(dol))+' pontos'}`,
     `DXY0855: ${dxyText}`,
     `TaxaDI: ${di===null?'PENDENTE':number(di,3)+'% a.a.'}`,
     `USDComercial: ${usd===null?'PENDENTE':String(Math.round(usd))+' pontos'}`,
