@@ -134,6 +134,7 @@ function renderClock(){
 function sourceValid(key,item,params,state){
   const src=String(item?.source||'').toLowerCase();
   if(item?.value===null||item?.value===undefined)return false;
+  if(src.includes('manual'))return true;
   const ms=parseServerTime(state?.nowBrt)||nowMs();if(ms===null)return false;
   const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(ms));
   const current=[parts.find(p=>p.type==='year')?.value,parts.find(p=>p.type==='month')?.value,parts.find(p=>p.type==='day')?.value].join('-');
@@ -145,7 +146,7 @@ function sourceValid(key,item,params,state){
   if(key==='TaxaDI')return src.includes('sgs 4389');
   if(key==='USDComercial')return src.includes('biquote usdbrl');
   if(key==='DiasDI')return src.includes('b3');
-  if(key==='DOLAnterior')return (src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('b3 api publica dol')&&src.includes('sessao')&&src.includes('wdo')&&src.includes('cross-check'));
+  if(key==='DOLAnterior')return (src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('noticias agricolas')&&src.includes('b3')&&src.includes('fechamento 10/12/2026')&&src.includes('dolf27'));
   return false;
 }
 function renderBias(bias,agenda){
@@ -201,21 +202,24 @@ function renderGroups(bias){
 }
 function renderPar(bias){
   const pair=bias?.pairEuropeMxn;if(!pair)return;
-  const eu=parseFloat(pair.europeChange),mx=parseFloat(pair.mxnChange),score=parseFloat(pair.score)||0;
-  $('#euVar').textContent=signed(eu,2);$('#euVar').className='var '+(eu<0?'dn':'up');
-  $('#mxVar').textContent=signed(mx,2);$('#mxVar').className='var '+(mx<0?'dn':'up');
-  const state=pair.state||'neutra';
-  $('#euChip').textContent=eu>0?'COMPRADA':eu<0?'VENDIDA':'NEUTRA';
-  $('#euChip').className='pill '+(eu>0?'g':eu<0?'r':'a');
-  $('#mxChip').textContent=mx>0?'COMPRADO':mx<0?'VENDIDO':'NEUTRO';
-  $('#mxChip').className='pill '+(mx>0?'g':mx<0?'r':'a');
-  $('#parScore').textContent=(score>0?'+':'')+score;
-  $('#parScore').className=score>0?'up':score<0?'dn':'nt';
-  $('#parLabel').textContent=pair.label||'PAR NEUTRO';
-  $('#parLabel').className='pill '+(state==='compradora'?'g':state==='vendedora'?'r':'a');
-  $('#parMarker').style.left=((clamp(score,-100,100)+100)/2)+'%';
-  $('#parNote').textContent=pair.explain||'Sem confluência suficiente no par.';
+  const eu=parseFloat(pair.europeChange),mx=parseFloat(pair.mxnChange),score=Number.isFinite(parseFloat(pair.score))?parseFloat(pair.score):null;
+  $('#euVar').textContent=Number.isFinite(eu)?signed(eu,2):'\u2014';$('#euVar').className='var '+(eu<0?'dn':eu>0?'up':'nt');
+  $('#mxVar').textContent=Number.isFinite(mx)?signed(mx,2):'\u2014';$('#mxVar').className='var '+(mx>0?'up':mx<0?'dn':'nt');
+  const state=pair.state||'aguardando';
+  $('#euChip').textContent=eu>0?'EURO FORTE':eu<0?'EURO FRACO':'AGUARDANDO';$('#euChip').className='pill '+(eu>0?'g':eu<0?'r':'a');
+  $('#mxChip').textContent=mx>0?'PESO FRACO':mx<0?'PESO FORTE':'AGUARDANDO';$('#mxChip').className='pill '+(mx>0?'g':mx<0?'r':'a');
+  $('#parScore').textContent=score===null?'?':(score>0?'+':'')+score;$('#parScore').className=score===null?'nt':score>0?'up':score<0?'dn':'nt';
+  $('#parLabel').textContent=pair.label||'PAR AGUARDANDO';$('#parLabel').className='pill '+(state==='compradora'?'g':state==='vendedora'?'r':'a');
+  if(score!==null)$('#parMarker').style.left=((clamp(score,-100,100)+100)/2)+'%';
+  const mxnCross=Number.isFinite(parseFloat(pair.eurMxnChange))?signed(pair.eurMxnChange,2):'sem dado fresco';
+  const brlCross=Number.isFinite(parseFloat(pair.eurBrlChange))?signed(pair.eurBrlChange,2):'sem dado fresco';
+  const crossEl=$('#parCrosses');if(crossEl)crossEl.textContent='EUR/MXN '+mxnCross+' \u00b7 EUR/BRL '+brlCross;
+  let note=pair.explain||'Sem conflu\u00eancia suficiente no par.';
+  if(score!==null&&score>=25&&(Math.abs(parseFloat(bias.score)||0)<25||Math.sign(score)!==Math.sign(parseFloat(bias.score)||0)))note+=' O score geral ainda est\u00e1 neutro ou em conflito; a conflu\u00eancia relativa j\u00e1 aponta compra, mas o restante do painel n\u00e3o confirmou.';
+  else if(score!==null&&score<=-25&&(Math.abs(parseFloat(bias.score)||0)<25||Math.sign(score)!==Math.sign(parseFloat(bias.score)||0)))note+=' O score geral ainda est\u00e1 neutro ou em conflito; a conflu\u00eancia relativa j\u00e1 aponta venda, mas o restante do painel n\u00e3o confirmou.';
+  $('#parNote').textContent=note;
 }
+
 function findSignal(signals,name){
   const q=String(name).toLowerCase();
   return signals.find(s=>String(s.name||'').toLowerCase()===q)||signals.find(s=>String(s.name||'').toLowerCase().includes(q));
@@ -283,7 +287,7 @@ function renderLevels(state){
   const levels=state.levels||{},params=state.params||{},items=params.items||[];
   const dolItem=items.find(item=>item.key==='DOLAnterior'),dxyItem=items.find(item=>item.key==='DXY0855');
   const dolMissing=!Number.isFinite(parseFloat(dolItem?.value));
-  const dxyPrevious=!params.dxyFinal&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
+  const dxyPrevious=!params.dxyFinal&&!String(dxyItem?.source||'').toLowerCase().includes('manual')&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
   const status=$('#levelStatus');
   if(status){
     status.className='level-status '+(!state.levels?'pending':levels.provisorio?'pending':'ok');
@@ -353,30 +357,32 @@ function renderParams(params,state){
   if(!params)return;
   const items=params.items||[],meta=$('#paramsMeta');
   const dxyItem=items.find(item=>item.key==='DXY0855');
-  const dxyPrevious=!params.dxyFinal&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
+  const dxyPrevious=!params.dxyFinal&&!String(dxyItem?.source||'').toLowerCase().includes('manual')&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
   if(meta){
-    const dxyLabel=params.dxyFinal?'DXY 08:55 final':dxyPrevious?`DXY ${params.dxyAnteriorData} provis\u00f3rio at\u00e9 08:55`:'DXY 08:55 pendente';
+    const dxyLabel=String(dxyItem?.source||'').toLowerCase().includes('manual')?'DXY manual \u00b7 provis\u00f3rio':params.dxyFinal?'DXY 08:55 final':dxyPrevious?`DXY ${params.dxyAnteriorData} provis\u00f3rio at\u00e9 08:55`:'DXY 08:55 pendente';
     meta.textContent=`Base ${params.diaReferencia||'\u2014'} \u00b7 preg\u00e3o ${params.diaOperacao||'\u2014'} \u00b7 coletado ${params.atualizadoEm||'\u2014'} \u00b7 ${dxyLabel}`;
   }
-  const defs=[['DOLAnterior','pts',1],['DXY0855','%',2],['TaxaDI','% a.a.',2],['USDComercial','pts',2],['DiasDI','preg\u00f5es',0]];
+  const defs=[['DOLAnterior','pts',0],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','preg\u00f5es',0]];
   $('#paramsGrid').innerHTML=defs.map(([key,unit,digits],i)=>{
     const item=items.find(x=>x.key===key),previous=key==='DXY0855'&&dxyPrevious;
     const valid=sourceValid(key,item,params,state)||previous;
     let value='AGUARDANDO VALIDA\u00c7\u00c3O',raw='',pendingClass='';
     if(valid){
       const n=parseFloat(item.value);
-      const display=key==='DiasDI'?Math.trunc(n):Number(n.toFixed(digits));
-      value=key==='DXY0855'?signed(display,digits,''):number(display,digits);raw=String(display);
+      const display=(key==='DiasDI'||key==='DOLAnterior'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
+      value=key==='DXY0855'?signed(display,digits,''):(key==='DOLAnterior'||key==='USDComercial'?String(display):number(display,digits));raw=String(display);
     }else if(key==='DOLAnterior'){
       value='AGUARDANDO DOL CHEIO';pendingClass=' pending';
     }
     let badge='';
-    if(key==='DXY0855')badge=params.dxyFinal
+    const manual=String(item?.source||'').toLowerCase().includes('manual');
+    if(manual)badge='<span class="pill b" style="font-size:8px;padding:1px 5px">MANUAL</span>';
+    if(key==='DXY0855'&&!manual)badge=params.dxyFinal
       ?'<span class="pill g" style="font-size:8px;padding:1px 5px">REAL 08:55</span>'
       :previous?'<span class="pill b" style="font-size:8px;padding:1px 5px">\u00daLTIMO PREG\u00c3O</span>'
       :'<span class="pill a" style="font-size:8px;padding:1px 5px">PENDENTE</span>';
-    if(key==='DOLAnterior'&&!valid)badge='<span class="pill r" style="font-size:8px;padding:1px 5px">BLOQUEIA N\u00cdVEIS</span>';
-    if(key==='DOLAnterior'&&valid)badge='<span class="pill g" style="font-size:8px;padding:1px 5px">B3 D-1</span>';
+    if(key==='DOLAnterior'&&!manual&&!valid)badge='<span class="pill r" style="font-size:8px;padding:1px 5px">BLOQUEIA N\u00cdVEIS</span>';
+    if(key==='DOLAnterior'&&valid&&!manual)badge='<span class="pill g" style="font-size:8px;padding:1px 5px">FECHAMENTO D-1</span>';
     let source=previous?(params.dxyAnteriorFonte||item?.source):item?.source;
     if(key==='DXY0855'&&source){
       const m=source.match(/^Biquote DXY \(Broker 1\) M5 ([^;]+) close=([0-9.]+); Yahoo DX-Y\.NYB same candle=([0-9.]+) (.*)$/);
@@ -406,10 +412,10 @@ function buildParamsClipboard(){
     'CHARRAL \u2014 PAR\u00c2METROS DI\u00c1RIOS',
     `Refer\u00eancia: ${params.diaReferencia||'\u2014'}`,
     `Preg\u00e3o: ${params.diaOperacao||'\u2014'}`,
-    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':number(dol,1)+' pontos'}`,
+    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':String(Math.round(dol))+' pontos'}`,
     `DXY0855: ${dxyText}`,
-    `TaxaDI: ${di===null?'PENDENTE':number(di,2)+'% a.a.'}`,
-    `USDComercial: ${usd===null?'PENDENTE':number(usd,2)+' pontos'}`,
+    `TaxaDI: ${di===null?'PENDENTE':number(di,3)+'% a.a.'}`,
+    `USDComercial: ${usd===null?'PENDENTE':String(Math.round(usd))+' pontos'}`,
     `DiasDI: ${days===null?'PENDENTE':number(days,0)+' preg\u00f5es'}`,
     'Ajuste F10: \u00b124 pontos',
     `N\u00edveis Frajola: ${S.state?.levels?(S.state.levels.provisorio?'PROVIS\u00d3RIOS':'FINAIS'):'BLOQUEADOS at\u00e9 validar DOL cheio'}`
@@ -719,6 +725,9 @@ function applyConfigToForm(){
   $('#vtcStress').value=parseFloat(c.vtcStress??10);$('#aproxPts').value=parseFloat(c.approachDistance??5);
   $('#deltaLow').value=parseFloat(c.vtcDeltaBaixa??.0045)*100;$('#deltaHigh').value=parseFloat(c.vtcDeltaAlta??.005)*100;
   $('#frp0').value=c.vtcFrp0Manual??'';
+  const mp=c.manualParams||{},mv=mp.values||{};
+  for(const [key,id] of Object.entries({DOLAnterior:'manualDOLAnterior',DXY0855:'manualDXY0855',TaxaDI:'manualTaxaDI',USDComercial:'manualUSDComercial',DiasDI:'manualDiasDI'}))$('#'+id).value=mv[key]??'';
+  $('#manualParamsStatus').textContent=Object.keys(mv).length?`Sobrescritas manuais ativas \u00b7 preg\u00e3o ${mp.operacao||'atual'}`:'Sem sobrescritas manuais \u00b7 coleta autom\u00e1tica';
   $('#ckToque').checked=c.alertTouch!==false;$('#ckAprox').checked=c.alertApproach!==false;
   $('#ckNews').checked=c.alertNews!==false;$('#ckResumo').checked=c.alertPreOpen!==false;$('#agendaAlertToggle').checked=c.alertNews!==false;
   S.config.levelAlerts=c.levelAlerts||{maxima:true,abertura:true,precoJusto:true,minima:true};
@@ -760,6 +769,22 @@ async function saveConfig(payload=configPayload(),quiet=false){
     if(S.state){renderLevels(S.state);renderExtremosVtc(S.state);}return true;
   }catch(error){toast('danger','Falha ao salvar',error.message);return false;}
   finally{S.configBusy=false;}
+}
+async function saveManualParams(clear=false){
+  if(!S.authHeader){toast('warn','Acesso necess\u00e1rio','Entre na \u00e1rea protegida antes de alterar par\u00e2metros.');return;}
+  const values={};
+  for(const [key,id] of Object.entries({DOLAnterior:'manualDOLAnterior',DXY0855:'manualDXY0855',TaxaDI:'manualTaxaDI',USDComercial:'manualUSDComercial',DiasDI:'manualDiasDI'})){
+    const raw=clear?'':$('#'+id).value.trim();values[key]=raw===''?null:Number(raw);
+    if(values[key]!==null&&!Number.isFinite(values[key])){toast('warn','Valor inv\u00e1lido',`Confira ${key}.`);return;}
+  }
+  const button=clear?$('#btnClearManualParams'):$('#btnSaveManualParams');button.disabled=true;
+  try{
+    const response=await apiFetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manualParams:{values}})});
+    const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||`HTTP ${response.status}`);
+    S.config=result.config||S.config;applyConfigToForm();await pollState(false);
+    toast('success',clear?'Par\u00e2metros autom\u00e1ticos restaurados':'Par\u00e2metros manuais salvos',clear?'As fontes autom\u00e1ticas voltaram a alimentar o painel.':'N\u00edveis e par\u00e2metros foram recalculados com os valores informados.');
+  }catch(error){toast('danger','Falha nos par\u00e2metros',error.message);}
+  finally{button.disabled=false;}
 }
 async function testWhatsApp(){
   if(!S.authHeader){toast('warn','Acesso necessário','Entre na área protegida antes de testar o WhatsApp.');return;}
@@ -813,7 +838,7 @@ function setupInteractions(){
   $('#agendaAlertToggle').addEventListener('change',e=>{$('#ckNews').checked=e.target.checked;if(!S.config)S.config={alertNews:e.target.checked,alertApproach:true,approachDistance:5};else S.config.alertNews=e.target.checked;if(S.authHeader)saveConfig();});
   $('#btnLogin').addEventListener('click',login);$('#cfgPass').addEventListener('keydown',e=>{if(e.key==='Enter')login();});
   $('#btnShowApi').addEventListener('click',()=>{const input=$('#waApi'),show=input.type==='password';input.type=show?'text':'password';$('#btnShowApi').style.color=show?'var(--teal)':'';});
-  $('#btnSaveCfg').addEventListener('click',()=>saveConfig());$('#btnTestWa').addEventListener('click',testWhatsApp);
+  $('#btnSaveCfg').addEventListener('click',()=>saveConfig());$('#btnTestWa').addEventListener('click',testWhatsApp);$('#btnSaveManualParams').addEventListener('click',()=>saveManualParams(false));$('#btnClearManualParams').addEventListener('click',()=>saveManualParams(true));
   $('#btnOuvir').addEventListener('click',function(){
     if(!('speechSynthesis' in window)){toast('warn','Sem suporte a voz','Este navegador não oferece síntese de voz.');return;}
     if(S.speaking){speechSynthesis.cancel();S.speaking=false;this.querySelector('use').setAttribute('href','#i-play');this.querySelector('span').textContent='Ouvir resumo';return;}

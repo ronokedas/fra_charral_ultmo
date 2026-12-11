@@ -48,10 +48,12 @@ PORT = int(os.environ.get("PORT", "8000"))
 # ============================================================
 SIGNALS = [
     # grupo, nome, ticker, peso, direção, vol típica diária, tipo
-    ("Câmbio global", "DXY", "DX-Y.NYB", 20, +1, 0.35, "pct"),
+    ("Câmbio global", "DXY", "DX-Y.NYB", 16, +1, 0.35, "pct"),
     ("Câmbio global", "USD/JPY", "JPY=X", 4, +1, 0.45, "pct"),
-    ("Câmbio global", "EUR/USD", "EURUSD=X", 4, -1, 0.40, "pct"),
-    ("Emergentes", "USD/MXN", "MXN=X", 14, +1, 0.55, "pct"),
+    ("Câmbio global", "EUR/USD", "EURUSD=X", 3, -1, 0.40, "pct"),
+    ("Emergentes", "USD/MXN", "MXN=X", 12, +1, 0.55, "pct"),
+    ("Emergentes relativos", "EUR/MXN", "EURMXN=X", 8, +1, 0.70, "pct"),
+    ("Emergentes relativos", "EUR/BRL", "EURBRL=X", 8, +1, 0.65, "pct"),
     ("Emergentes", "USD/ZAR", "ZAR=X", 5, +1, 0.70, "pct"),
     ("Emergentes", "USD/CLP", "CLP=X", 4, +1, 0.65, "pct"),
     ("Emergentes", "USD/COP", "COP=X", 4, +1, 0.65, "pct"),
@@ -275,53 +277,82 @@ def compute_bias(quotes, now_brt, bcb_flag):
         for g, v in group_scores.items()
     ]
 
-    # Destaque Europa x USD/MXN: Europa em alta (risk-on) + USD/MXN em
-    # baixa (peso forte, emergentes comprados) = confluência vendedora
-    # no índice dólar; o inverso = confluência compradora. Sinais no
-    # mesmo sentido = divergência, sem confluência do par.
+    # Confluencia do video: EUR/USD (forca do euro) contra a fraqueza
+    # relativa de MXN e BRL. EUR/MXN e EUR/BRL tambem entram no score principal.
     by_name = {r["name"]: r for r in rows}
-    europe_rows = [by_name[n] for n in ("Euro Stoxx", "DAX")
-                   if by_name.get(n) and by_name[n]["change"] is not None]
-    mxn_row = by_name.get("USD/MXN")
-    pair = None
-    if europe_rows and mxn_row and mxn_row["change"] is not None:
-        europe = sum(r["change"] for r in europe_rows) / len(europe_rows)
-        mxn = mxn_row["change"]
-        pair_score = round(math.tanh(
-            ((mxn / 0.55) - (europe / 0.95)) / 2 / 1.2
-        ) * 100)
-        europe_active = any(r["active"] for r in europe_rows)
-        if europe > 0.15 and mxn < -0.10:
-            state = "vendedora"
-            pair_label = ("CONFLUÊNCIA VENDEDORA FORTE" if pair_score <= -55
-                     else "CONFLUÊNCIA VENDEDORA")
-            explain = ("Europa em alta (apetite por risco) e USD/MXN em baixa "
-                       "(peso forte): os dois lados pressionam o índice dólar para baixo.")
-        elif europe < -0.15 and mxn > 0.10:
-            state = "compradora"
-            pair_label = ("CONFLUÊNCIA COMPRADORA FORTE" if pair_score >= 55
-                     else "CONFLUÊNCIA COMPRADORA")
-            explain = ("Europa em baixa (aversão a risco) e USD/MXN em alta "
-                       "(peso fraco): os dois lados pressionam o índice dólar para cima.")
-        elif (europe > 0.15 and mxn > 0.10) or (europe < -0.15 and mxn < -0.10):
-            state = "divergencia"
-            pair_label = "DIVERGÊNCIA — SEM CONFLUÊNCIA DO PAR"
-            explain = ("Europa e USD/MXN apontam para lados opostos do dólar: "
-                       "um confirma risk-on, o outro nega. Cautela, o par não decide.")
+    euro_row, mxn_row = by_name.get("EUR/USD"), by_name.get("USD/MXN")
+    eur_mxn_row, eur_brl_row = by_name.get("EUR/MXN"), by_name.get("EUR/BRL")
+    pair_components = []
+    global_components, emerging_components, emerging_labels = [], [], []
+    dxy_row = by_name.get("DXY")
+    if dxy_row and dxy_row["active"] and dxy_row["change"] is not None:
+        global_components.append(dxy_row["change"] / 0.35)
+    if euro_row and euro_row["active"] and euro_row["change"] is not None:
+        global_components.append(-euro_row["change"] / 0.40)
+    if mxn_row and mxn_row["active"] and mxn_row["change"] is not None:
+        emerging_components.append(mxn_row["change"] / 0.55)
+        emerging_labels.append("USD/MXN")
+    if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None:
+        emerging_components.append(eur_mxn_row["change"] / 0.70)
+        emerging_labels.append("EUR/MXN")
+    if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None:
+        emerging_components.append(eur_brl_row["change"] / 0.65)
+        emerging_labels.append("EUR/BRL")
+    pair_components = global_components + emerging_components
+    if len(global_components) >= 1 and len(emerging_components) >= 1:
+        # Diferencial: emergentes perdem for\u00e7a contra EUR mesmo quando o USD global enfraquece.
+        relative_pressure = (sum(emerging_components) / len(emerging_components)) - (sum(global_components) / len(global_components))
+        pair_score = round(math.tanh(relative_pressure / 1.2) * 100)
+        if pair_score >= 55: state, pair_label = "compradora", "CONFLU\u00caNCIA COMPRADORA FORTE"
+        elif pair_score >= 25: state, pair_label = "compradora", "CONFLU\u00caNCIA COMPRADORA"
+        elif pair_score <= -55: state, pair_label = "vendedora", "CONFLU\u00caNCIA VENDEDORA FORTE"
+        elif pair_score <= -25: state, pair_label = "vendedora", "CONFLU\u00caNCIA VENDEDORA"
+        else: state, pair_label = "neutra", "PAR SEM CONFLU\u00caNCIA FORTE"
+        euro_change = euro_row["change"] if euro_row and euro_row["active"] and euro_row["change"] is not None else None
+        mxn_change = mxn_row["change"] if mxn_row and mxn_row["active"] and mxn_row["change"] is not None else None
+        eur_mxn_change = eur_mxn_row["change"] if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None else None
+        eur_brl_change = eur_brl_row["change"] if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None else None
+        if pair_score >= 25:
+            drivers = ", ".join(emerging_labels)
+            explain = (f"Moedas emergentes perdem for\u00e7a relativa frente ao bloco USD/EUR. "
+                       f"S\u00e9ries frescas usadas: {drivers}; a leitura favorece press\u00e3o compradora no d\u00f3lar brasileiro. "
+                       "DXY fraco isoladamente n\u00e3o invalida essa conflu\u00eancia.")
+        elif pair_score <= -25:
+            explain = "Peso mexicano e/ou real ganham for\u00e7a relativa frente ao euro/d\u00f3lar: press\u00e3o vendedora no d\u00f3lar brasileiro."
         else:
-            state = "neutra"
-            pair_label = "PAR NEUTRO / FRACO"
-            explain = ("Movimentos pequenos demais em Europa e/ou USD/MXN "
-                       "para formar confluência do par agora.")
-        pair = {
-            "europeChange": round(europe, 2),
-            "mxnChange": round(mxn, 2),
-            "score": pair_score,
-            "state": state,
-            "label": pair_label,
-            "explain": explain,
-            "europeActive": europe_active,
-        }
+            explain = "As moedas emergentes n\u00e3o mostram perda/ganho relativo suficientemente alinhado. N\u00e3o decidir apenas pelo DXY."
+        pair = {"europeChange": round(euro_change, 2), "mxnChange": round(mxn_change, 2),
+                "eurMxnChange": round(eur_mxn_change, 2) if eur_mxn_change is not None else None,
+                "eurBrlChange": round(eur_brl_change, 2) if eur_brl_change is not None else None,
+                "score": pair_score, "state": state, "label": pair_label, "explain": explain,
+                "europeActive": bool(euro_row and euro_row["active"]), "activeSignals": len(pair_components)}
+    else:
+        pair = {"europeChange": euro_row["change"] if euro_row and euro_row["active"] and euro_row["change"] is not None else None,
+                "mxnChange": mxn_row["change"] if mxn_row and mxn_row["active"] and mxn_row["change"] is not None else None,
+                "eurMxnChange": eur_mxn_row["change"] if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None else None,
+                "eurBrlChange": eur_brl_row["change"] if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None else None,
+                "score": None, "state": "aguardando", "label": "AGUARDANDO C\u00c2MBIO EURO/EMERGENTES",
+                "explain": "Aguardando ao menos duas s\u00e9ries cambiais frescas, incluindo uma moeda emergente. Bolsas europeias antigas n\u00e3o substituem o EUR.",
+                "europeActive": bool(euro_row and euro_row["active"]), "activeSignals": len(pair_components)}
+
+    if pair and pair.get("score") is not None:
+        base_score = score
+        score = max(-100, min(100, round(base_score * 0.60 + pair["score"] * 0.40)))
+        # A valid relative-FX confluence is part of the score's agreement, not a silent side card.
+        if score and pair["score"] and (score > 0) == (pair["score"] > 0):
+            concordance = max(concordance, 60)
+        if score >= 55: label, level = "VI\u00c9S COMPRADO FORTE", 2
+        elif score >= 25: label, level = "VI\u00c9S COMPRADO FRACO", 1
+        elif score <= -55: label, level = "VI\u00c9S VENDIDO FORTE", -2
+        elif score <= -25: label, level = "VI\u00c9S VENDIDO FRACO", -1
+        else: label, level = "NEUTRO / MISTO", 0
+        mixed = bool(level != 0 and concordance < 60)
+        if mixed:
+            level = 1 if level == 2 else (-1 if level == -2 else 0)
+            label = {1: "VI\u00c9S COMPRADO FRACO - MISTO", -1: "VI\u00c9S VENDIDO FRACO - MISTO", 0: "NEUTRO / MISTO"}[level]
+        active_rows = [r for r in rows if r["active"]]
+        favor = sorted([r for r in active_rows if (r["contribution"] > 0) == (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:3]
+        against = sorted([r for r in active_rows if (r["contribution"] > 0) != (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:2]
 
     return {
         "score": score,
@@ -606,79 +637,7 @@ def buscar_dolar_futuro(dia_referencia):
     except Exception as e:
         print(f"[dol] erro Mesa: {e}", flush=True)
 
-    # Fallback oficial B3: cotacao publica do contrato cheio (15 min de atraso).
-    # A API nao fornece o timestamp individual do ultimo negocio; por isso so
-    # aceitamos em janela de mercado fechado e exigimos coerencia DOL x WDO
-    # no mesmo snapshot. WDO valida a sessao, nunca fornece o preco DOL.
-    try:
-        agora = datetime.now(BRT)
-        janela_fechada = (
-            (agora.date() == dia_referencia and agora.time() >= dtime(18, 30))
-            or (agora.date() > dia_referencia and agora.time() < dtime(9, 0))
-        )
-        if not janela_fechada:
-            raise ValueError("consulta fora da janela fechada/pre-abertura da sessao de referencia")
-
-        def _b3_quote(symbol):
-            response = requests.get(
-                f"https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation/{symbol}",
-                timeout=12, headers={**HEADERS, "Accept": "application/json"},
-            )
-            response.raise_for_status()
-            payload = response.json()
-            raw_time = (payload.get("Msg") or {}).get("dtTm")
-            if not raw_time:
-                raise ValueError(f"B3 {symbol} sem timestamp da consulta")
-            captured = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRT)
-            if abs((agora - captured).total_seconds()) > 300:
-                raise ValueError(f"B3 {symbol} snapshot antigo: {captured}")
-            trade = next((item for item in payload.get("Trad", [])
-                          if ((item.get("scty") or {}).get("symb") == symbol)), None)
-            if not trade:
-                raise ValueError(f"B3 nao retornou o contrato {symbol}")
-            quote = ((trade.get("scty") or {}).get("SctyQtn") or {})
-            result = {
-                "symbol": symbol,
-                "captured": captured,
-                "last": float(quote["curPrc"]),
-                "low": float(quote["minPric"]),
-                "high": float(quote["maxPric"]),
-                "open": float(quote["opngPric"]),
-                "volume": float(trade.get("ttlQty") or 0),
-            }
-            if (result["volume"] <= 0 or not
-                    (3000 < result["low"] <= result["last"] <= result["high"] < 9000)
-                    or not (result["low"] <= result["open"] <= result["high"])):
-                raise ValueError(f"B3 {symbol} OHLC/volume inconsistente: {result}")
-            return result
-
-        dol_quote = _b3_quote(simbolo_dol)
-        simbolo_wdo = _simbolo_wdo_vigente(dia_referencia)
-        wdo_quote = _b3_quote(simbolo_wdo)
-        if abs((dol_quote["captured"] - wdo_quote["captured"]).total_seconds()) > 60:
-            raise ValueError("snapshots DOL/WDO da B3 nao pertencem a mesma janela")
-        diffs = {
-            "max": abs(dol_quote["high"] - wdo_quote["high"]),
-            "min": abs(dol_quote["low"] - wdo_quote["low"]),
-            "last": abs(dol_quote["last"] - wdo_quote["last"]),
-        }
-        if any(value > 1.5 for value in diffs.values()):
-            raise ValueError(f"DOL/WDO nao confirmam a mesma sessao: {diffs}")
-        valor = dol_quote["last"]
-        if abs(valor * 2 - round(valor * 2)) > 1e-6:
-            raise ValueError(f"DOL {valor} fora do tick de 0,5 ponto")
-        fonte = (
-            f"B3 API publica {simbolo_dol} curPrc={valor:.1f} pts; "
-            f"consulta {dol_quote['captured']:%d/%m %H:%M:%S} BRT; "
-            f"sessao {dia_referencia:%d/%m/%Y} inferida em janela fechada; "
-            f"WDO {simbolo_wdo} somente cross-check OHLC/ultimo (max={diffs['max']:.1f}, "
-            f"min={diffs['min']:.1f}, ultimo={diffs['last']:.1f}), nao substitui DOL; "
-            "cotacao publica B3 com atraso de ate 15 min"
-        )
-        print(f"[dol] {valor:.1f} ({fonte})", flush=True)
-        return valor, fonte
-    except Exception as e:
-        print(f"[dol] fallback B3 direto rejeitado: {e}", flush=True)
+    print("[dol] snapshot B3 sem timestamp individual do negocio nao prova fechamento; rejeitado", flush=True)
 
     print(
         f"[dol] fechamento DOL cheio {simbolo_dol} de {dia_referencia} "
@@ -962,35 +921,46 @@ def montar_params(store):
     anterior = store.get("dxyAnterior") or {}
     values = base.get("values") or {}
     dxy_ok = dxy.get("operacao") == base.get("operacao") and dxy.get("value") is not None
-    dxy_display = dxy.get("value") if dxy_ok else anterior.get("value")
     dxy_anterior_data = anterior.get("operacao") or ""
     referencia = base.get("referencia") or ""
     operacao = base.get("operacao") or ""
+    manual_store = (load_config().get("manualParams") or {})
+    manual_values = manual_store.get("values") or {}
+    if manual_store.get("operacao") != operacao:
+        manual_values = {}
+    dxy_manual = "DXY0855" in manual_values
+    dxy_display = manual_values.get("DXY0855") if dxy_manual else (dxy.get("value") if dxy_ok else anterior.get("value"))
     fmt_data = lambda iso: datetime.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "-"
     fontes = base.get("sources") or {}
     fonte_com = fontes.get("USDComercial") or ""
+    manual_source = "MANUAL - definido nas Configuracoes"
+    def shown_value(key):
+        return manual_values[key] if key in manual_values else values.get(key)
+    def shown_source(key, fallback=None):
+        return manual_source if key in manual_values else (fontes.get(key) or fallback or "")
     return {
         "diaReferencia": fmt_data(referencia), "diaOperacao": fmt_data(operacao),
         "atualizadoEm": base.get("coletadoEm") or "-", "fixo": True,
         "regra": "Base fixa coletada as 20h de dia util; DXY0855 fecha as 08:55 BRT",
         "dxyColetadoEm": dxy.get("coletadoEm") if dxy_ok else None,
-        "dxyFinal": dxy_ok, "dxyFonte": dxy.get("source") if dxy_ok else None,
+        "dxyFinal": dxy_ok and not dxy_manual, "dxyFonte": manual_source if dxy_manual else (dxy.get("source") if dxy_ok else None),
         "dxyAnteriorData": fmt_data(dxy_anterior_data) if dxy_anterior_data else None,
         "dxyAnteriorFonte": anterior.get("source") or None,
         "dxyAnteriorColetadoEm": anterior.get("coletadoEm") or None,
         "operacaoIso": operacao,
         "items": [
-            {"key": "DOLAnterior", "value": values.get("DOLAnterior"), "unit": "pontos",
-             "source": fontes.get("DOLAnterior") or "fechamento do DOL cheio ainda não validado"},
+            {"key": "DOLAnterior", "value": shown_value("DOLAnterior"), "unit": "pontos",
+             "source": shown_source("DOLAnterior", "fechamento do DOL cheio ainda n\u00e3o validado")},
             {"key": "DXY0855", "value": dxy_display, "unit": "%",
-             "source": dxy.get("source") if dxy_ok else anterior.get("source") or "aguardando vela exata Yahoo 08:50?08:55 BRT",
-             "badge": "REAL 08:55" if dxy_ok else "ÚLTIMO PREGÃO" if dxy_display is not None else "PENDENTE"},
-            {"key": "TaxaDI", "value": values.get("TaxaDI"), "unit": "% a.a.",
-             "source": fontes.get("TaxaDI") or "BCB SGS 12 + SGS 4389"},
-            {"key": "USDComercial", "value": values.get("USDComercial"), "unit": "pontos", "source": fonte_com},
-            {"key": "DiasDI", "value": values.get("DiasDI"), "unit": "pregoes", "source": "B3 calendar"},
+             "source": manual_source if dxy_manual else (dxy.get("source") if dxy_ok else anterior.get("source") or "aguardando vela exata Yahoo 08:50-08:55 BRT"),
+             "badge": "MANUAL" if dxy_manual else "REAL 08:55" if dxy_ok else "\u00daLTIMO PREG\u00c3O" if dxy_display is not None else "PENDENTE"},
+            {"key": "TaxaDI", "value": shown_value("TaxaDI"), "unit": "% a.a.",
+             "source": shown_source("TaxaDI", "BCB SGS 12 + SGS 4389")},
+            {"key": "USDComercial", "value": shown_value("USDComercial"), "unit": "pontos", "source": shown_source("USDComercial", fonte_com)},
+            {"key": "DiasDI", "value": shown_value("DiasDI"), "unit": "preg\u00f5es", "source": shown_source("DiasDI", "B3 calendar")},
         ],
         "extremos": base.get("extremos"), "sources": fontes, "checks": base.get("checks") or [],
+        "manualParams": {"active": bool(manual_values), "values": dict(manual_values), "operacao": operacao},
     }
 
 
@@ -1022,8 +992,8 @@ def atualizar_params_agendados():
     dol_source_lower = dol_source.lower()
     dol_source_valid = (
         (dol_source.startswith("Mesa do Dólar DOL") and "fechamento" in dol_source_lower)
-        or (dol_source_lower.startswith("b3 api publica dol")
-            and "sessao" in dol_source_lower and "cross-check" in dol_source_lower)
+        or (dol_source_lower.startswith("noticias agricolas") and "b3" in dol_source_lower
+            and "fechamento 10/12/2026" in dol_source_lower and "dolf27" in dol_source_lower)
     )
     dol_fonte_antiga = (
         valores_base_iniciais.get("DOLAnterior") is not None and not dol_source_valid
@@ -1036,6 +1006,44 @@ def atualizar_params_agendados():
             and "Yahoo BRL=X same candle" in usd_source
         )
     )
+
+    # Create the frozen base on first startup / target-session rollover.
+    # If a source migration is required, refresh once; never recollect every loop.
+    base_recoletada = False
+    if not base or base.get("operacao") != alvo.isoformat():
+        base = coletar_base(alvo)
+        store["base"] = base
+        changed = True
+        base_recoletada = True
+    elif taxa_fonte_antiga or dol_fonte_antiga or usd_fonte_antiga:
+        base = coletar_base(alvo)
+        store["base"] = base
+        changed = True
+        base_recoletada = True
+
+    base_values = base.setdefault("values", {})
+    base_sources = base.setdefault("sources", {})
+    if base_values.get("DOLAnterior") is None:
+        if base_recoletada:
+            _DOL_TENTATIVA[0] = time.time()
+        elif time.time() - _DOL_TENTATIVA[0] >= 300:
+            _DOL_TENTATIVA[0] = time.time()
+            referencia_iso = base.get("referencia") or ultimo_dia_util(alvo).isoformat()
+            dia_referencia = date.fromisoformat(referencia_iso)
+            dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
+            if dol is not None:
+                base_values["DOLAnterior"] = dol
+                base_sources["DOLAnterior"] = fonte_dol
+                base["coletadoEm"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT")
+                base.setdefault("checks", []).append(
+                    f"DOLAnterior recuperado por retry B3 em {base['coletadoEm']}"
+                )
+                store["base"] = base
+                changed = True
+                print(f"[params] DOLAnterior atualizado: {dol:.1f} ({fonte_dol})", flush=True)
+            else:
+                print("[params] DOLAnterior ainda indisponivel; nova tentativa em 5 min", flush=True)
+
     dxy = store.get("dxy") or {}
     dxy_source = dxy.get("source") or ""
     dxy_source_valid = (
@@ -1706,6 +1714,7 @@ DEFAULT_CONFIG = {
     "vtcDeltaBaixa": 0.0045,
     "vtcDeltaAlta": 0.005,
     "vtcFrp0Manual": None,
+    "manualParams": {"operacao": "", "values": {}},
     "levelAlerts": {"maxima": True, "abertura": True, "precoJusto": True, "minima": True},
 }
 LEVEL_NAMES = {
@@ -1735,11 +1744,15 @@ def load_config():
 
 def save_config(config):
     try:
-        CONFIG_FILE.write_text(
+        temp_file = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+        temp_file.write_text(
             json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        temp_file.replace(CONFIG_FILE)
+        return True
     except Exception as e:
         print(f"[config] {e}", flush=True)
+        return False
 
 
 def public_config(config):
@@ -1751,6 +1764,9 @@ def public_config(config):
     safe["whatsappApiConfigured"] = bool(api_url)
     safe["whatsappDestination"] = ""
     safe["whatsappDestinationConfigured"] = bool(destination)
+    manual = safe.get("manualParams") or {"operacao": "", "values": {}}
+    target = operacao_alvo(datetime.now(BRT)).isoformat()
+    safe["manualParams"] = manual if manual.get("operacao") == target else {"operacao": target, "values": {}}
     return safe
 
 
@@ -3031,6 +3047,38 @@ class Handler(BaseHTTPRequestHandler):
             if not _require_admin(self):
                 return
             config = load_config()
+            if "manualParams" in payload:
+                raw_manual = payload.get("manualParams") or {}
+                raw_values = raw_manual.get("values") if isinstance(raw_manual, dict) else None
+                if not isinstance(raw_values, dict):
+                    self._json({"ok": False, "error": "Par\u00e2metros manuais inv\u00e1lidos."}, 400)
+                    return
+                limits = {"DOLAnterior": (1000, 100000), "DXY0855": (-20, 20),
+                          "TaxaDI": (0, 100), "USDComercial": (1000, 10000), "DiasDI": (1, 252)}
+                manual_values = {}
+                for key, raw_value in raw_values.items():
+                    if key not in limits:
+                        self._json({"ok": False, "error": f"Par\u00e2metro n\u00e3o permitido: {key}."}, 400)
+                        return
+                    if raw_value in (None, ""):
+                        continue
+                    if isinstance(raw_value, bool):
+                        self._json({"ok": False, "error": f"Valor inv\u00e1lido para {key}."}, 400)
+                        return
+                    try:
+                        number = float(raw_value)
+                    except (TypeError, ValueError):
+                        self._json({"ok": False, "error": f"Valor inv\u00e1lido para {key}."}, 400)
+                        return
+                    low, high = limits[key]
+                    if (not math.isfinite(number) or not low <= number <= high
+                            or (key == "DiasDI" and not number.is_integer())
+                            or (key == "DOLAnterior" and abs(number * 2 - round(number * 2)) > 1e-8)):
+                        self._json({"ok": False, "error": f"{key} fora do intervalo permitido ({low} a {high})."}, 400)
+                        return
+                    manual_values[key] = int(number) if key == "DiasDI" else number
+                target = operacao_alvo(datetime.now(BRT)).isoformat()
+                config["manualParams"] = {"operacao": target, "values": manual_values}
             if "whatsappApiUrl" in payload:
                 api_url = str(payload.get("whatsappApiUrl") or "").strip()
                 if api_url and not api_url.startswith("https://"):
@@ -3077,7 +3125,15 @@ class Handler(BaseHTTPRequestHandler):
                         config["vtcFrp0Manual"] = float(raw)
                     except Exception:
                         pass
-            save_config(config)
+            if not save_config(config):
+                self._json({"ok": False, "error": "N\u00e3o foi poss\u00edvel persistir as configura\u00e7\u00f5es."}, 500)
+                return
+            if "manualParams" in payload:
+                params = atualizar_params_agendados()
+                with LOCK:
+                    STATE["params"] = params
+                    STATE["levels"] = compute_levels(params)
+                    STATE["extremos"] = compute_extremos(params)
             self._json({"ok": True, "config": public_config(config)})
         elif self.path == "/api/config/test-whatsapp":
             if not _require_admin(self):

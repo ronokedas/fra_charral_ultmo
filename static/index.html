@@ -663,16 +663,16 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 
 <!-- CARD: PRÓXIMO EVENTO — BIND: agenda econômica (mesma fonte de #agendaCard). -->
     <!-- CARD: PAR EUROPA×MÉXICO — BIND: índice Europa (Stoxx) e USD/MXN; score do par = motor próprio. -->
-  <section class="card c4" id="par" aria-label="Viés do dia Europa e México">
-    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Viés do dia — Europa × México</div>
+  <section class="card c4" id="par" aria-label="Confluência cambial Euro e moedas emergentes">
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência cambial — EUR × emergentes</div>
     <div class="par-tiles">
-      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUROPA</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
-      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">MÉXICO</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
+      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUR/USD</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
+      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">USD/MXN</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
     </div>
     <div class="par-meter"><span id="parMarker" style="left:66%"></span></div>
     <div class="par-scale"><span>−100</span><span>0</span><span>+100</span></div>
     <div class="par-score-line"><span id="parScore" class="nt">—</span><span class="sub"> /100</span><br><span class="pill a" id="parLabel" style="margin-top:6px">AGUARDANDO PAR</span></div>
-    <p class="note" id="parNote" style="margin-top:10px">Aguardando dados reais de Europa e USD/MXN.</p>
+    <p class="note" id="parCrosses" style="margin-top:8px">EUR/MXN &mdash; &#183; EUR/BRL &mdash;</p><p class="note" id="parNote" style="margin-top:6px">Aguardando dados cambiais reais e frescos de euro, peso mexicano e real.</p>
   </section>
 
 
@@ -859,6 +859,24 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       </div>
     </div>
     <div id="cfgForm">
+      <div class="hr"></div>
+      <section aria-labelledby="manualParamsTitle" style="margin-bottom:18px">
+        <div class="kick" id="manualParamsTitle">Par&#226;metros di&#225;rios manuais</div>
+        <p class="note">Preencha somente os campos que deseja fixar manualmente. Campo vazio usa a coleta autom&#225;tica. Os valores manuais ficam salvos no servidor e valem apenas para o preg&#227;o exibido.</p>
+        <div class="cfg-num">
+          <div><label class="lbl" for="manualDOLAnterior">DOL anterior &#183; pontos</label><input type="number" class="inp mono" id="manualDOLAnterior" min="1000" max="100000" step="0.5" placeholder="Autom&aacute;tico"></div>
+          <div><label class="lbl" for="manualDXY0855">DXY 08:55 &#183; %</label><input type="number" class="inp mono" id="manualDXY0855" min="-20" max="20" step="0.01" placeholder="Autom&aacute;tico"></div>
+          <div><label class="lbl" for="manualTaxaDI">Taxa DI &#183; % a.a.</label><input type="number" class="inp mono" id="manualTaxaDI" min="0" max="100" step="0.001" placeholder="Autom&aacute;tico"></div>
+          <div><label class="lbl" for="manualUSDComercial">D&oacute;lar comercial &#183; pontos</label><input type="number" class="inp mono" id="manualUSDComercial" min="1000" max="10000" step="0.01" placeholder="Autom&aacute;tico"></div>
+          <div><label class="lbl" for="manualDiasDI">Dias DI &#183; preg&otilde;es</label><input type="number" class="inp mono" id="manualDiasDI" min="1" max="252" step="1" placeholder="Autom&aacute;tico"></div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;align-items:center">
+          <button class="btn btn-pri" id="btnSaveManualParams">Salvar par&#226;metros manuais</button>
+          <button class="btn" id="btnClearManualParams">Limpar e voltar ao autom&#225;tico</button>
+          <span class="note" id="manualParamsStatus" role="status" aria-live="polite">Aplica&#231;&#227;o por preg&#227;o &#183; sem sobrescritas manuais</span>
+        </div>
+      </section>
+      <div class="hr"></div>
       <div>
         <label class="lbl" for="waApi">API de envio do WhatsApp</label>
         <div class="api-row">

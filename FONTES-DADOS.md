@@ -50,13 +50,15 @@ Estado atual em 11/12/2026: DOLAnterior foi recuperado via cotacao publica B3 do
 
 DXY do ultimo pregao: `+0.22%` (10/12), fechamento da vela exata 08:50-08:55 BRT do Yahoo DX-Y.NYB como valor principal; Biquote DXY valida a mesma vela como cross-check (diferenca 0.001). O fechamento diario anterior ainda vem do Biquote; o codigo calcula a variacao usando o close Yahoo. A vela de 11/12 ainda nao fechou e deve continuar provisoria ate 08:55. USDComercial: `5780.75` pontos, candle spot 10/12 16:55-17:00 validado; spot atual segue indisponivel. Assim, os niveis Frajola podem ser calculados como PROVISORIOS com DOL e DXY do ultimo pregao, mas preco WDO estimado e alertas dependentes de spot atual continuam bloqueados. Nunca usar WDO, PTAX, ajuste ou cotacao stale como substituto de DOL cheio.
 
-### Fallback de cotacao publica B3 para DOL cheio
+### Fechamento DOL anterior - validacao historica manual
 
-Endpoint: `https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation/{contrato}`. O codigo consulta o contrato cheio vigente e o WDO vigente apenas para cross-check. Rejeita fora da janela de fechamento/pre-abertura, snapshot com mais de 5 minutos, volume zero, OHLC inconsistente, diferenca DOL/WDO acima de 1.5 ponto ou preco fora do tick de 0.5. `Msg.dtTm` e timestamp da consulta, nao timestamp do negocio; a sessao de referencia e inferida a partir da janela de mercado fechado e da coerencia dos dois contratos. Se qualquer condicao falhar, DOLAnterior permanece null e os niveis dependentes ficam bloqueados. A coleta automatizada do BDI PDF/hub historico da B3 continua proibida; o BDI so pode ser usado manualmente para auditoria.
+Para a referencia 10/12/2026, contrato cheio DOLF27 (janeiro/2027), fechamento confirmado em 5.799,50 pontos. A pagina de cotacoes da Noticias Agricolas identifica a fonte como B3 e lista esse fechamento; a pagina historica ADVFN de DOLF27 tambem registra 5.799,50 no fechamento de 10/12 as 18:25. Referencias: https://www.noticiasagricolas.com.br/cotacoes/mercado-financeiro/dolar-b3 e https://br.advfn.com/bolsa-de-valores/bmf/DOLF27/historico. O valor foi congelado manualmente apenas para a sessao 11/12; nao e um coletor automatico.
+
+A API de cotacao instantanea B3 (`instrumentQuotation`) nao fornece timestamp individual do ultimo negocio; por isso foi removida como fonte automatica de DOLAnterior. A Mesa do Dolar continua rejeitada quando o ultimo negocio e de outro pregao. Para datas futuras, se nao houver fonte publica autorizada que prove o fechamento do DOL cheio na sessao correta, manter DOLAnterior indisponivel e bloquear os niveis dependentes. WDO, ajuste, PTAX e cotacao parcial nunca substituem o DOL cheio. A coleta automatizada de paginas historicas/BDI da B3 continua vedada; o boletim pode ser consultado manualmente para auditoria.
 
 ### Grafico e agenda
 
-O grafico apresenta velas estimadas a partir de Yahoo BRL=X + basis, nao negocios executados do WDO. O codigo filtra pontos fora do horario B3 (09:00-18:30) para nao desenhar cotacoes congeladas de pos-mercado; o timeframe Pregao, quando nao ha candles hoje, mostra a ultima sessao disponivel. As linhas MaxDol/MinDol/Preco Justo sao calculadas pelos parametros Frajola; WDO MAX/MIN D-1 sao referencias separadas do contrato mini.
+O grafico apresenta velas estimadas a partir de Yahoo BRL=X + basis, nao negocios executados do WDO. O codigo filtra pontos fora do horario B3 (09:00-18:30) para nao desenhar cotacoes congeladas de pos-mercado; o timeframe Pregao, quando nao ha candles hoje, mostra a ultima sessao disponivel. As linhas MaxDol/MinDol/Preco Justo sao calculadas pelos parametros Frajola. WDO MAX/MIN D-1 vem do OHLC diario do brapi para WDOF27 (plano gratuito cobre WDO/WIN, nao DOL cheio); e usado somente para extremos do mini e cross-check, nunca para DOLAnterior. Em 10/12: WDO max/min 5805.0/5719.5.
 
 A agenda combina eventos Brasil (Mesa/IBGE/BCB) e EUA (Biquote), agrupados por pais. Eventos sem horario exato aparecem na agenda, mas nao geram contagem regressiva nem alertas temporizados. Juros EUA exibem curva diaria oficial Treasury 2Y/5Y/10Y; Brasil exibe Selic/CDI e Focus. A serie SGS da Selic e limitada a data atual para rejeitar observacoes futuras.
 
@@ -83,3 +85,8 @@ A agenda combina eventos Brasil (Mesa/IBGE/BCB) e EUA (Biquote), agrupados por p
 ## Publicacao de revisao no VPS - 11/12/2026
 
 A versao `85935f7` foi publicada em `https://charral.4dtech.com.br/` por autorizacao explicita do usuario para revisao visual/tecnica. O container `charral-app` esta healthy; `/health` e `/api/state` publicos respondem HTTP 200. A publicacao nao altera o gate de uso operacional: DOL cheio continua null, spot atual continua null e nao confiavel, DXY0855 ainda nao e final. Os bloqueios de niveis e alertas dependentes permanecem obrigatorios. Nao usar a versao publicada como sinal de operacao ate todos os criterios do gate acima passarem.
+
+
+### Sobrescritas manuais
+
+A area administrativa permite sobrescrever DOLAnterior, DXY0855, TaxaDI, USDComercial e DiasDI para o pregao ativo. Cada valor aparece com origem MANUAL; valores fora dos limites sao rejeitados pelo backend. Campos vazios voltam a usar a fonte automatica. DXY manual nao e rotulado como fechamento oficial de 08:55 (`dxyFinal=false`) e os niveis permanecem provisorios. As sobrescritas sao guardadas em `/data/config.json` e expiram logicamente na virada do pregao, sem apagar a configuracao historica.
