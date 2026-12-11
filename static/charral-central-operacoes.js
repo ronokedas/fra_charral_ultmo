@@ -713,6 +713,8 @@ async function loadConfig(){
 }
 function applyConfigToForm(){
   const c=S.config||{};$('#cfgGate').style.display='none';$('#cfgForm').classList.add('on');
+  $('#brapiApiKey').value='';
+  $('#brapiKeyStatus').textContent=c.brapiApiKeyConfigured?'Chave cadastrada no servidor · campo vazio mantém a atual':'Não configurada';
   $('#waApi').value='';$('#waApi').placeholder=c.whatsappApiConfigured?'URL já configurada no servidor · vazio mantém a configuração':'https:// endereço da API (opcional)';
   $('#waDest').value='';$('#waDest').placeholder=c.whatsappDestinationConfigured?'Destino configurado no servidor — vazio mantém o atual':'5511999999999 ou ID do grupo';$('#waMaster').checked=!!c.whatsappEnabled;
   $('#vtcStress').value=parseFloat(c.vtcStress??10);$('#aproxPts').value=parseFloat(c.approachDistance??5);
@@ -779,6 +781,22 @@ async function saveManualParams(clear=false){
   }catch(error){toast('danger','Falha nos par\u00e2metros',error.message);}
   finally{button.disabled=false;}
 }
+async function saveBrapiKey(){
+  if(!S.authHeader){toast('warn','Acesso necessário','Entre na área administrativa.');return;}
+  const input=$('#brapiApiKey'),value=input.value.trim();
+  if(!value){toast('warn','Chave necessária','Cole a nova chave da brapi.dev.');return;}
+  const button=$('#btnSaveBrapiKey');button.disabled=true;
+  try{
+    const response=await apiFetch('/api/config/brapi-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apiKey:value})});
+    const result=await response.json();
+    if(!response.ok||!result.ok)throw new Error(result.error||('HTTP '+response.status));
+    input.value='';
+    $('#brapiKeyStatus').textContent='Chave cadastrada no servidor';
+    S.config.brapiApiKeyConfigured=true;
+    toast('success','Chave BRAPI salva','Credencial armazenada no servidor; nenhum valor foi retornado.');
+  }catch(error){toast('danger','Falha ao salvar BRAPI',error.message);}
+  finally{button.disabled=false;}
+}
 async function testWhatsApp(){
   if(!S.authHeader){toast('warn','Acesso necessário','Entre na área protegida antes de testar o WhatsApp.');return;}
   if(!$('#waMaster').checked||!$('#waDest').value.trim()){toast('warn','Envio não configurado','Ative o envio e informe o destino.');return;}
@@ -831,6 +849,8 @@ function setupInteractions(){
   $('#agendaAlertToggle').addEventListener('change',e=>{$('#ckNews').checked=e.target.checked;if(!S.config)S.config={alertNews:e.target.checked,alertApproach:true,approachDistance:5};else S.config.alertNews=e.target.checked;if(S.authHeader)saveConfig();});
   $('#btnLogin').addEventListener('click',login);$('#cfgPass').addEventListener('keydown',e=>{if(e.key==='Enter')login();});
   $('#btnShowApi').addEventListener('click',()=>{const input=$('#waApi'),show=input.type==='password';input.type=show?'text':'password';$('#btnShowApi').style.color=show?'var(--teal)':'';});
+  $('#btnSaveBrapiKey').addEventListener('click',saveBrapiKey);
+  $('#brapiApiKey').addEventListener('keydown',e=>{if(e.key==='Enter')saveBrapiKey();});
   $('#btnSaveCfg').addEventListener('click',()=>saveConfig());$('#btnTestWa').addEventListener('click',testWhatsApp);$('#btnSaveManualParams').addEventListener('click',()=>saveManualParams(false));$('#btnClearManualParams').addEventListener('click',()=>saveManualParams(true));
   $('#btnOuvir').addEventListener('click',function(){
     if(!('speechSynthesis' in window)){toast('warn','Sem suporte a voz','Este navegador não oferece síntese de voz.');return;}

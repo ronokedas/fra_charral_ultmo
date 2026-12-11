@@ -888,6 +888,17 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
         </div>
       </section>
       <div class="hr"></div>
+      <section aria-labelledby="brapiKeyTitle" style="margin-bottom:18px">
+        <div class="kick" id="brapiKeyTitle">BRAPI · Dados Pro do DOL</div>
+        <p class="note">Cadastre aqui a chave gerada no painel brapi.dev. Ela é enviada somente ao servidor e armazenada em arquivo restrito; nunca é devolvida ao navegador.</p>
+        <label class="lbl" for="brapiApiKey">Nova chave de API</label>
+        <input type="password" class="inp mono" id="brapiApiKey" placeholder="Cole uma chave nova da brapi.dev" autocomplete="new-password" spellcheck="false">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center">
+          <button class="btn btn-pri" id="btnSaveBrapiKey">Salvar chave BRAPI</button>
+          <span class="note" id="brapiKeyStatus" role="status" aria-live="polite">Não configurada</span>
+        </div>
+      </section>
+      <div class="hr"></div>
       <div>
         <label class="lbl" for="waApi">API de envio do WhatsApp</label>
         <div class="api-row">

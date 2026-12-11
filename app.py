@@ -1790,8 +1790,14 @@ def save_config(config):
         return False
 
 
+def brapi_key_configured():
+    return bool(os.environ.get("BRAPI_API_KEY", "").strip() or
+                ((DATA_DIR / "secrets" / "brapi_api_key").is_file() and
+                 (DATA_DIR / "secrets" / "brapi_api_key").stat().st_size > 0))
+
+
 def public_config(config):
-    """Mask WhatsApp endpoint, token and private destination in browser responses."""
+    """Mask WhatsApp and BRAPI credentials in browser responses."""
     safe = dict(config)
     api_url = str(safe.pop("whatsappApiUrl", "") or "").strip() or WHATSAPP_API_URL
     destination = str(safe.pop("whatsappDestination", "") or "").strip()
@@ -1799,6 +1805,7 @@ def public_config(config):
     safe["whatsappApiConfigured"] = bool(api_url)
     safe["whatsappDestination"] = ""
     safe["whatsappDestinationConfigured"] = bool(destination)
+    safe["brapiApiKeyConfigured"] = brapi_key_configured()
     manual = safe.get("manualParams") or {"operacao": "", "values": {}}
     target = operacao_alvo(datetime.now(BRT)).isoformat()
     safe["manualParams"] = manual if manual.get("operacao") == target else {"operacao": target, "values": {}}
@@ -3079,6 +3086,52 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": False,
                 "error": "Parâmetros fixos: base às 20h de dia útil, DXY0855 às 08:55 BRT.",
             }, 409)
+        elif self.path == "/api/config/brapi-key":
+            if not _require_admin(self):
+                return
+            if not isinstance(payload, dict):
+                self._json({"ok": False, "error": "Corpo inválido."}, 400)
+                return
+            api_key = payload.get("apiKey")
+            if not isinstance(api_key, str):
+                self._json({"ok": False, "error": "Informe uma chave brapi válida."}, 400)
+                return
+            api_key = api_key.strip()
+            if not api_key or len(api_key) > 8192 or any(ch in api_key for ch in "\r\n\x00"):
+                self._json({"ok": False, "error": "Chave vazia ou formato inválido."}, 400)
+                return
+            secret_dir = DATA_DIR / "secrets"
+            secret_file = secret_dir / "brapi_api_key"
+            temp_file = secret_dir / "brapi_api_key.tmp"
+            try:
+                secret_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.chmod(secret_dir, 0o700)
+                except OSError:
+                    pass
+                with open(temp_file, "w", encoding="utf-8") as secret:
+                    secret.write(api_key)
+                    secret.flush()
+                    os.fsync(secret.fileno())
+                try:
+                    os.chmod(temp_file, 0o600)
+                except OSError:
+                    pass
+                os.replace(temp_file, secret_file)
+                try:
+                    os.chmod(secret_file, 0o600)
+                except OSError:
+                    pass
+            except OSError:
+                try:
+                    temp_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                self._json({"ok": False, "error": "Não foi possível gravar a chave no armazenamento protegido."}, 500)
+                return
+            BRAPI._warned_missing_key = False
+            BRAPI.last_error = None
+            self._json({"ok": True, "configured": True})
         elif self.path == "/api/config":
             if not _require_admin(self):
                 return

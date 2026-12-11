@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """brapi.dev EOD futures client for the CHARRAL DOL full-size contract.
 
-BRAPI_API_KEY is read only from the process environment. Cache files contain
-public JSON responses only; credentials and request headers are never stored.
+BRAPI_API_KEY may come from the process environment or a server-only secret file.
+Cache files contain public JSON responses only; credentials are never cached.
 """
 import hashlib
 import json
@@ -23,6 +23,7 @@ TIMEOUT_SECONDS = 15
 class BrapiClient:
     def __init__(self, api_key=None, data_dir=None, http_get=None):
         self.api_key = (api_key if api_key is not None else os.getenv("BRAPI_API_KEY", "")).strip()
+        self.secret_file = Path(data_dir or ".") / "secrets" / "brapi_api_key"
         self.cache_file = Path(data_dir or ".") / "brapi_cache.json"
         self.http_get = http_get or requests.get
         self._lock = threading.Lock()
@@ -58,8 +59,17 @@ class BrapiClient:
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
+    def _get_api_key(self):
+        if self.api_key:
+            return self.api_key
+        try:
+            return self.secret_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
     def _get(self, path, params, ttl_seconds, allow_stale_on_transient=True):
-        if not self.api_key:
+        api_key = self._get_api_key()
+        if not api_key:
             if not self._warned_missing_key:
                 print("[brapi] BRAPI_API_KEY missing; Pro DOL futures disabled", flush=True)
                 self._warned_missing_key = True
@@ -79,7 +89,7 @@ class BrapiClient:
                 entry = None
 
         headers = dict(DEFAULT_HEADERS)
-        headers["Authorization"] = f"Bearer {self.api_key}"
+        headers["Authorization"] = f"Bearer {api_key}"
         try:
             response = self.http_get(
                 f"{BASE_URL}/{path.lstrip('/')}",
