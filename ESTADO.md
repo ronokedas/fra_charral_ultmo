@@ -1,6 +1,6 @@
 # ESTADO — Homologação CHARRAL Central de Operações v2
 
-**Status atual: GATE DE DADOS BLOQUEADO** — fonte pública gratuita do DOL cheio permanece stale; nenhuma substituição será usada. Publicacao de revisao no VPS autorizada pelo usuario, mantendo os bloqueios; isso nao libera operacao de mercado.
+**Status atual: GATE OPERACIONAL BLOQUEADO** - DOL cheio 10/12 agora disponivel via B3 DOLF27 (ultimo preco 5793.5; sessao inferida e cross-check DOL/WDO); DXY +0.22% e referencia do ultimo pregao; DXY 08:55 de hoje e spot atual ainda pendentes. Niveis calculados como PROVISORIOS; nao liberar operacao.
 
 ## Correção desta etapa — DOLAnterior
 
@@ -147,7 +147,7 @@ Para spot ao vivo, `exchangerate.dev` é uma candidata indicativa gratuita com a
 Próximo passo: validar exchangerate.dev durante o pregão em janela alinhada com Biquote/Yahoo e continuar busca por fonte DOL cheia pública, gratuita e com automação autorizada.
 
 
-## Publicacao de revisao no VPS ? 11/12/2026 02:47 BRT
+## Publicacao de revisao no VPS - 11/12/2026 02:47 BRT
 
 - Publicacao autorizada explicitamente pelo usuario com o gate de dados pendente, exclusivamente para revisao visual/tecnica. Isso nao libera operacao de mercado.
 - Commit publicado: `85935f7` (`Deploy CHARRAL operations terminal with data safeguards`). `git push origin main` exit 0; VPS `git pull --ff-only` exit 0 (fast-forward).
@@ -157,7 +157,20 @@ Próximo passo: validar exchangerate.dev durante o pregão em janela alinhada co
 - Contagens apos deploy: `score_log=1179` (3 registros novos durante a operacao continua do servico), `touches=64`, `price_log=8793`. Nenhuma contagem diminuiu; o volume nao foi recriado.
 - Verificacao interna: `/health` HTTP 200 `{"ok": true}`; `/api/state` retornou estado parseavel e atualizado. Publico: raiz HTTP 200 (69.490 bytes), `/health` HTTP 200, `/api/state` HTTP 200, `charral-central-operacoes.js` HTTP 200 (56.610 bytes), `/api/config` HTTP 401 sem autenticacao.
 - Playwright contra o dominio publico: 1920x1080, 1366x768, 768x1024, 390x844 e 360x800; 15 cards; zero overflow horizontal; timeframe, drawer, accordion, alerta por nivel e ticker testados; zero erros de console e zero respostas HTTP >=400. Script `artifacts/homologacao/vps-deploy-qa.js`; capturas `vps-deploy-*.png`.
-- Dados reais apos deploy: `DOLAnterior=null`; DXY0855=0.22 mas `dxyFinal=false` (referencia anterior, nao final); USDComercial=5780.75 (candle M5 16:55?17:00 do preg?o anterior validado); spot=null; estimadoWdo=null; `confiavel=false`; Mesa DOLF27 stale=true. UI mantem DOL/spot/estimativa ausentes e VTC aguardando.
+- Dados reais apos deploy: `DOLAnterior=null`; DXY0855=0.22 mas `dxyFinal=false` (referencia anterior, nao final); USDComercial=5780.75 (candle M5 16:55-17:00 do pregao anterior validado); spot=null; estimadoWdo=null; `confiavel=false`; Mesa DOLF27 stale=true. UI mantem DOL/spot/estimativa ausentes e VTC aguardando.
 - Logs sem traceback/erro novo; alertas conhecidos: Biquote live USDBRL HTTP 404, Yahoo BRL=X stale e Mesa DOL de 09/12 rejeitada. Nenhuma fonte substituta foi habilitada.
 - Compose de producao `compose.prod.yaml` permanece untracked/local do servidor e foi preservado. O worktree remoto segue com esse unico arquivo nao rastreado.
 - URL publica: `https://charral.4dtech.com.br/`.
+
+
+## Ajustes de parametros, grafico e agenda - 11/12/2026
+
+- Layout: card `Vies do dia - Europa x Mexico` no segundo card; estimativa WDO movida para depois de extremos/VTC. Card de parametros diarios em largura total com botao `Copiar parametros`.
+- Parametros exibidos e copiados com precisao consistente: DOLAnterior 5793.5; DXY0855 +0.22% (ultimo pregao, provisoria); TaxaDI 13.65%; USDComercial 5780.75; DiasDI 12; F10 +/-24 pontos.
+- DOL cheio recuperado por fallback da cotacao publica B3 DOLF27: `curPrc=5793.5`, consulta 11/12 03:14 BRT, sessao 10/12 inferida em pre-abertura. DOL/WDO do mesmo snapshot: max/min DOL 5804.5/5720.0; WDO 5805.0/5719.5; ultimo DOL/WDO 5793.5/5793.0. WDO serve somente como cross-check; nao e substituto. API nao informa timestamp individual do ultimo negocio; nao confundir com ajuste oficial.
+- Niveis Frajola calculados como PROVISORIOS: MaxDol 5837.7; Abertura 5806.2; Preco Justo 5788.1; MinDol 5789.7. DXY atual 11/12 ainda depende da vela 08:50-08:55; spot atual segue null e WDO estimado permanece indisponivel.
+- Grafico: overlays MaxDol/MinDol/Preco Justo e WDO MAX/MIN D-1; velas estimadas Yahoo BRL=X + basis, filtradas para horario B3 09:00-18:30. Timeframe Pregao recua para a ultima sessao disponivel quando nao ha candles no dia atual. UI informa explicitamente que nao sao negocios executados do WDO.
+- Agenda: Brasil + EUA, 3 eventos BRL e 2 USD no teste; card superior informa os dois pais mesmo sem evento 3 estrelas com horario exato. Eventos sem horario nao acionam alertas temporizados.
+- Juros: Treasury EUA 2Y 4.78%, 5Y 4.78%, 10Y 4.93% (10/12); Brasil Selic 13.75% (11/12), CDI anualizado 13.65% e Focus. SGS filtrada para nunca aceitar data futura.
+- QA local via Playwright headless, perfil separado `chrome-muse-audit`: 1920x1080, 1366x768, 768x1024, 390x844, 360x800; sem overflow horizontal; 36 corpos de candle no viewport de 5m; overlays Frajola e WDO presentes; copy com valores precisos; timeframe 1m-5m e Pregao - ultima sessao PASS; agenda BRL/EUA PASS; juros EUA/Brasil PASS; zero erros de console, page e HTTP. Resultado `artifacts/homologacao/parameter-agenda-local-qa-result.json`; capturas desktop/mobile em `artifacts/homologacao/parameter-agenda-*.png`.
+- Docker local: rebuild concluido, container healthy, `/health` HTTP 200. VPS ainda nao atualizado nesta etapa; proximo passo e backup do volume de producao, deploy de codigo e QA publico. Gate operacional continua BLOQUEADO ate DXY 08:55 do dia, spot atual e validacao com PC desligado.

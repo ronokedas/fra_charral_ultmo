@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 import warnings
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -423,7 +424,7 @@ def _buscar_ptax_quote(data):
             "dataHora": row.get("dataHoraCotacao"),
         }
     except Exception as e:
-        print(f"[ptax] BCB indispon?vel: {e}", flush=True)
+        print(f"[ptax] BCB indisponível: {e}", flush=True)
         return None
 
 
@@ -446,7 +447,7 @@ def _biquote_bars(symbol, interval, start_utc=None, end_utc=None, limit=20):
     r.raise_for_status()
     payload = r.json()
     if payload.get("symbol") != symbol or not isinstance(payload.get("bars"), list):
-        raise ValueError(f"resposta OHLC inv?lida para {symbol}")
+        raise ValueError(f"resposta OHLC inválida para {symbol}")
     return payload["bars"]
 
 
@@ -604,6 +605,81 @@ def buscar_dolar_futuro(dia_referencia):
                   f"não é fechamento de {dia_referencia}", flush=True)
     except Exception as e:
         print(f"[dol] erro Mesa: {e}", flush=True)
+
+    # Fallback oficial B3: cotacao publica do contrato cheio (15 min de atraso).
+    # A API nao fornece o timestamp individual do ultimo negocio; por isso so
+    # aceitamos em janela de mercado fechado e exigimos coerencia DOL x WDO
+    # no mesmo snapshot. WDO valida a sessao, nunca fornece o preco DOL.
+    try:
+        agora = datetime.now(BRT)
+        janela_fechada = (
+            (agora.date() == dia_referencia and agora.time() >= dtime(18, 30))
+            or (agora.date() > dia_referencia and agora.time() < dtime(9, 0))
+        )
+        if not janela_fechada:
+            raise ValueError("consulta fora da janela fechada/pre-abertura da sessao de referencia")
+
+        def _b3_quote(symbol):
+            response = requests.get(
+                f"https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation/{symbol}",
+                timeout=12, headers={**HEADERS, "Accept": "application/json"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            raw_time = (payload.get("Msg") or {}).get("dtTm")
+            if not raw_time:
+                raise ValueError(f"B3 {symbol} sem timestamp da consulta")
+            captured = datetime.strptime(raw_time, "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRT)
+            if abs((agora - captured).total_seconds()) > 300:
+                raise ValueError(f"B3 {symbol} snapshot antigo: {captured}")
+            trade = next((item for item in payload.get("Trad", [])
+                          if ((item.get("scty") or {}).get("symb") == symbol)), None)
+            if not trade:
+                raise ValueError(f"B3 nao retornou o contrato {symbol}")
+            quote = ((trade.get("scty") or {}).get("SctyQtn") or {})
+            result = {
+                "symbol": symbol,
+                "captured": captured,
+                "last": float(quote["curPrc"]),
+                "low": float(quote["minPric"]),
+                "high": float(quote["maxPric"]),
+                "open": float(quote["opngPric"]),
+                "volume": float(trade.get("ttlQty") or 0),
+            }
+            if (result["volume"] <= 0 or not
+                    (3000 < result["low"] <= result["last"] <= result["high"] < 9000)
+                    or not (result["low"] <= result["open"] <= result["high"])):
+                raise ValueError(f"B3 {symbol} OHLC/volume inconsistente: {result}")
+            return result
+
+        dol_quote = _b3_quote(simbolo_dol)
+        simbolo_wdo = _simbolo_wdo_vigente(dia_referencia)
+        wdo_quote = _b3_quote(simbolo_wdo)
+        if abs((dol_quote["captured"] - wdo_quote["captured"]).total_seconds()) > 60:
+            raise ValueError("snapshots DOL/WDO da B3 nao pertencem a mesma janela")
+        diffs = {
+            "max": abs(dol_quote["high"] - wdo_quote["high"]),
+            "min": abs(dol_quote["low"] - wdo_quote["low"]),
+            "last": abs(dol_quote["last"] - wdo_quote["last"]),
+        }
+        if any(value > 1.5 for value in diffs.values()):
+            raise ValueError(f"DOL/WDO nao confirmam a mesma sessao: {diffs}")
+        valor = dol_quote["last"]
+        if abs(valor * 2 - round(valor * 2)) > 1e-6:
+            raise ValueError(f"DOL {valor} fora do tick de 0,5 ponto")
+        fonte = (
+            f"B3 API publica {simbolo_dol} curPrc={valor:.1f} pts; "
+            f"consulta {dol_quote['captured']:%d/%m %H:%M:%S} BRT; "
+            f"sessao {dia_referencia:%d/%m/%Y} inferida em janela fechada; "
+            f"WDO {simbolo_wdo} somente cross-check OHLC/ultimo (max={diffs['max']:.1f}, "
+            f"min={diffs['min']:.1f}, ultimo={diffs['last']:.1f}), nao substitui DOL; "
+            "cotacao publica B3 com atraso de ate 15 min"
+        )
+        print(f"[dol] {valor:.1f} ({fonte})", flush=True)
+        return valor, fonte
+    except Exception as e:
+        print(f"[dol] fallback B3 direto rejeitado: {e}", flush=True)
+
     print(
         f"[dol] fechamento DOL cheio {simbolo_dol} de {dia_referencia} "
         "indisponível; WDO mini não será usado como substituto",
@@ -722,12 +798,12 @@ def _dxy_fechamento_anterior(dia_operacao):
         data_ref, fechamento = max(anteriores, key=lambda x: x[0])
         return fechamento, data_ref
     except Exception as e:
-        print(f"[dxy] fechamento anterior Biquote indispon?vel: {e}", flush=True)
+        print(f"[dxy] fechamento anterior Biquote indisponível: {e}", flush=True)
         return None, None
 
 
 def buscar_dxy_0855(dia_operacao):
-    """DXY M5 08:50-08:55 BRT via Biquote, cross-checked against exact Yahoo candle."""
+    """Yahoo DX-Y.NYB exact M5 candle, independently cross-checked by Biquote."""
     prev_close, prev_data = _dxy_fechamento_anterior(dia_operacao)
     if prev_close is None or prev_close <= 0 or prev_data is None:
         return None, None
@@ -760,13 +836,13 @@ def buscar_dxy_0855(dia_operacao):
             )
             return None, None
 
-        variacao_bruta = (close / prev_close - 1.0) * 100.0
+        variacao_bruta = (yahoo_close / prev_close - 1.0) * 100.0
         variacao = round(variacao_bruta, 2)
         fonte = (
-            f"Biquote DXY (Broker 1) M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
-            f"close={close:.3f}; Yahoo DX-Y.NYB same candle={yahoo_close:.3f} "
+            f"Yahoo DX-Y.NYB M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
+            f"close={yahoo_close:.3f}; Biquote DXY (Broker 1) same candle={close:.3f} "
             f"(dif={diferenca:.3f}); fechamento anterior Biquote {prev_data:%d/%m}={prev_close:.3f} "
-            f"; variacao bruta={variacao_bruta:+.6f}%"
+            f"; variacao baseada no fechamento Yahoo={variacao_bruta:+.6f}%"
         )
         print(f"[dxy] validado {variacao:+.2f}% ({fonte})", flush=True)
         return variacao, fonte
@@ -900,13 +976,15 @@ def montar_params(store):
         "dxyColetadoEm": dxy.get("coletadoEm") if dxy_ok else None,
         "dxyFinal": dxy_ok, "dxyFonte": dxy.get("source") if dxy_ok else None,
         "dxyAnteriorData": fmt_data(dxy_anterior_data) if dxy_anterior_data else None,
+        "dxyAnteriorFonte": anterior.get("source") or None,
+        "dxyAnteriorColetadoEm": anterior.get("coletadoEm") or None,
         "operacaoIso": operacao,
         "items": [
             {"key": "DOLAnterior", "value": values.get("DOLAnterior"), "unit": "pontos",
-             "source": fontes.get("DOLAnterior") or "previous session close"},
+             "source": fontes.get("DOLAnterior") or "fechamento do DOL cheio ainda não validado"},
             {"key": "DXY0855", "value": dxy_display, "unit": "%",
-             "source": dxy.get("source") if dxy_ok else "waiting for exact M5 08:50-08:55 candle and cross-validation",
-             "badge": "REAL 08:55" if dxy_ok else "ULTIMO DIA"},
+             "source": dxy.get("source") if dxy_ok else anterior.get("source") or "aguardando vela exata Yahoo 08:50?08:55 BRT",
+             "badge": "REAL 08:55" if dxy_ok else "ÚLTIMO PREGÃO" if dxy_display is not None else "PENDENTE"},
             {"key": "TaxaDI", "value": values.get("TaxaDI"), "unit": "% a.a.",
              "source": fontes.get("TaxaDI") or "BCB SGS 12 + SGS 4389"},
             {"key": "USDComercial", "value": values.get("USDComercial"), "unit": "pontos", "source": fonte_com},
@@ -941,10 +1019,14 @@ def atualizar_params_agendados():
         and "SGS 4389" not in (fontes_base.get("TaxaDI") or "")
     )
     dol_source = fontes_base.get("DOLAnterior") or ""
+    dol_source_lower = dol_source.lower()
+    dol_source_valid = (
+        (dol_source.startswith("Mesa do Dólar DOL") and "fechamento" in dol_source_lower)
+        or (dol_source_lower.startswith("b3 api publica dol")
+            and "sessao" in dol_source_lower and "cross-check" in dol_source_lower)
+    )
     dol_fonte_antiga = (
-        valores_base_iniciais.get("DOLAnterior") is not None
-        and not (dol_source.startswith("Mesa do Dólar DOL")
-                 and "fechamento" in dol_source.lower())
+        valores_base_iniciais.get("DOLAnterior") is not None and not dol_source_valid
     )
     usd_source = fontes_base.get("USDComercial") or ""
     usd_fonte_antiga = (
@@ -954,92 +1036,18 @@ def atualizar_params_agendados():
             and "Yahoo BRL=X same candle" in usd_source
         )
     )
-    if (base.get("operacao") == alvo.isoformat()
-            and (taxa_fonte_antiga or dol_fonte_antiga or usd_fonte_antiga)):
-        print("[params] migrating frozen base to validated BCB/Biquote sources", flush=True)
-        store["base"] = coletar_base(alvo)
-        base = store["base"]
-        _DOL_TENTATIVA[0] = time.time()
-        changed = True
-    if base.get("operacao") != alvo.isoformat():
-        store["base"] = coletar_base(alvo)
-        _DOL_TENTATIVA[0] = time.time()
-        old_dxy = store.get("dxy") or {}
-        if old_dxy.get("operacao") != alvo.isoformat():
-            if old_dxy.get("value") is not None:
-                # o DXY que era do pregão anterior vira referência
-                store["dxyAnterior"] = old_dxy
-            store["dxy"] = {}
-        changed = True
-
-    # DOL cheio pode atrasar na fonte pública após o fechamento. A base
-    # continua congelada, mas o campo ausente é reconsultado a cada 5 min.
-    base_atual = store.get("base") or {}
-    valores_base = base_atual.get("values") or {}
-    if (base_atual.get("operacao") == alvo.isoformat()
-            and valores_base.get("DOLAnterior") is None
-            and time.time() - _DOL_TENTATIVA[0] >= 300):
-        _DOL_TENTATIVA[0] = time.time()
-        referencia_iso = base_atual.get("referencia") or ""
-        try:
-            dia_ref_dol = datetime.fromisoformat(referencia_iso).date()
-        except Exception:
-            dia_ref_dol = ultimo_dia_util(alvo)
-        dol, fonte_dol = buscar_dolar_futuro(dia_ref_dol)
-        if dol is not None:
-            valores_base["DOLAnterior"] = dol
-            base_atual["values"] = valores_base
-            fontes = base_atual.get("sources") or {}
-            fontes["DOLAnterior"] = fonte_dol
-            base_atual["sources"] = fontes
-            base_atual["dolAtualizadoEm"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
-            store["base"] = base_atual
-            changed = True
-            print(f"[params] DOLAnterior preenchido por fechamento DOL cheio: {dol}", flush=True)
-
-    # Sem DXY anterior guardado (primeira subida): busca o 08:55 do
-    # último pregão uma única vez, só como referência na tela.
-    if not (store.get("dxyAnterior") or {}).get("value") is not None:
-        referencia = ultimo_dia_util(alvo)
-        valor, fonte = buscar_dxy_0855(referencia)
-        if valor is not None:
-            store["dxyAnterior"] = {
-                "operacao": referencia.isoformat(),
-                "value": valor,
-                "source": fonte,
-            }
-            changed = True
-
-    # Extremos: preenche se faltarem e corrige base antiga gravada
-    # com extremos do DOL cheio (sem fonte do mini). A busca valida
-    # data/contrato, então não pega extremo parcial do pregão
-    # corrente; tentativa no máximo a cada 10 min.
-    base_atual = store.get("base") or {}
-    extremos_atuais = base_atual.get("extremos") or {}
-    if base_atual and "mini" not in (extremos_atuais.get("fonte") or ""):
-        if time.time() - _EXTREMOS_TENTATIVA[0] >= 600:
-            _EXTREMOS_TENTATIVA[0] = time.time()
-            referencia_iso = base_atual.get("referencia") or ""
-            try:
-                dia_ref = datetime.fromisoformat(referencia_iso).date()
-            except Exception:
-                dia_ref = ultimo_dia_util(alvo)
-            extremos_novos = buscar_extremos_mini(dia_ref)
-            if extremos_novos:
-                base_atual["extremos"] = extremos_novos
-                fontes = base_atual.get("sources") or {}
-                fontes["extremos"] = extremos_novos.get("fonte")
-                base_atual["sources"] = fontes
-                store["base"] = base_atual
-                changed = True
-
     dxy = store.get("dxy") or {}
+    dxy_source = dxy.get("source") or ""
+    dxy_source_valid = (
+        (dxy_source.startswith("Biquote DXY (Broker 1) M5") and "Yahoo DX-Y.NYB same candle" in dxy_source)
+        or (dxy_source.startswith("Yahoo DX-Y.NYB M5") and "Biquote DXY (Broker 1) same candle" in dxy_source)
+    )
     if (
         dxy.get("operacao") == alvo.isoformat()
         and dxy.get("value") is not None
-        and not (dxy.get("source") or "").startswith("Biquote DXY (Broker 1)")
+        and not dxy_source_valid
     ):
-        # Migration: an old value without cross-validation must not remain final.
+        # Migration: keep only exact Yahoo/Biquote cross-validated candles.
         store["dxy"] = {}
         dxy = {}
         changed = True
@@ -2166,26 +2174,43 @@ def fetch_juros_brasil():
     (Olinda): Selic próxima reunião + IPCA/Câmbio ano corrente.
     Fonte pública BCB sem chave; falha vira campo vazio rotulado."""
     out = {"fonte": "BCB SGS + Focus (Olinda)", "ok": False}
-    try:
+    hoje = datetime.now(BRT).date()
+    inicio = (hoje - timedelta(days=120)).strftime("%d/%m/%Y")
+    fim = hoje.strftime("%d/%m/%Y")
+
+    def _last_sgs(series):
         r = requests.get(
-            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/"
-            "ultimos/1?formato=json", timeout=15, headers=HEADERS)
-        d = r.json()
-        if d:
-            out["selicMeta"] = float(d[-1]["valor"])
-            out["selicData"] = d[-1]["data"]
+            f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{series}/dados",
+            params={"formato": "json", "dataInicial": inicio, "dataFinal": fim},
+            timeout=15, headers=HEADERS,
+        )
+        r.raise_for_status()
+        rows = []
+        for item in r.json():
+            try:
+                day = datetime.strptime(item["data"], "%d/%m/%Y").date()
+                value = float(item["valor"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if day <= hoje:
+                rows.append((day, value))
+        return max(rows, key=lambda row: row[0]) if rows else None
+
+    try:
+        latest = _last_sgs(432)
+        if latest:
+            out["selicMeta"] = latest[1]
+            out["selicData"] = latest[0].strftime("%d/%m/%Y")
     except Exception as e:
         out["erroSelic"] = str(e)[:100]
     try:
-        r = requests.get(
-            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados/"
-            "ultimos/1?formato=json", timeout=15, headers=HEADERS)
-        d = r.json()
-        if d:
-            diaria = float(d[-1]["valor"]) / 100
+        latest = _last_sgs(12)
+        if latest:
+            diaria = latest[1] / 100
             out["cdiAnual"] = round(((1 + diaria) ** 252 - 1) * 100, 3)
-    except Exception:
-        pass
+            out["cdiData"] = latest[0].strftime("%d/%m/%Y")
+    except Exception as e:
+        out["erroCdi"] = str(e)[:100]
     try:
         base = ("https://olinda.bcb.gov.br/olinda/servico/Expectativas/"
                 "versao/v1/odata/")
@@ -2233,6 +2258,50 @@ def fetch_juros_brasil():
     return out
 
 
+def fetch_juros_eua():
+    """Curva diária oficial de Treasury dos EUA (2Y/5Y/10Y), XML público."""
+    url = "https://www.treas.gov/sites/default/files/interest-rates/yield.xml"
+    out = {
+        "ok": False,
+        "fonte": "U.S. Treasury — Daily Treasury Par Yield Curve",
+        "sourceUrl": url,
+    }
+    try:
+        r = requests.get(url, timeout=15, headers=HEADERS)
+        r.raise_for_status()
+        root = ET.fromstring(r.content)
+        rows = []
+        for node in root.findall(".//G_NEW_DATE"):
+            raw_date = node.findtext("NEW_DATE")
+            if not raw_date:
+                continue
+            try:
+                day = datetime.strptime(raw_date, "%m-%d-%Y").date()
+                two = float(node.findtext(".//BC_2YEAR"))
+                five = float(node.findtext(".//BC_5YEAR"))
+                ten = float(node.findtext(".//BC_10YEAR"))
+            except (TypeError, ValueError):
+                continue
+            if all(0 < value < 30 for value in (two, five, ten)):
+                rows.append((day, two, five, ten))
+        if not rows:
+            raise ValueError("Treasury XML sem curva 2Y/5Y/10Y válida")
+        day, two, five, ten = max(rows, key=lambda row: row[0])
+        out.update({
+            "ok": True,
+            "data": day.strftime("%d/%m/%Y"),
+            "twoYear": two,
+            "fiveYear": five,
+            "tenYear": ten,
+            "atualizadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
+            "nota": "Taxas par Treasury de fechamento diário; não são a meta Fed Funds.",
+        })
+    except Exception as e:
+        out["erro"] = str(e)[:160]
+        print(f"[juros-eua] Treasury XML indisponível: {e}", flush=True)
+    return out
+
+
 def fetch_calendar():
     events = []
     verified = False
@@ -2256,45 +2325,134 @@ def fetch_calendar():
             title = ev.get("name") or ev.get("title") or ""
             if not title:
                 continue
-            if any(s in title.lower() for s in (
+            if any(word in title.lower() for word in (
                 "economic projections", "fomc statement", "y/y",
             )):
                 continue
             is_tier_a = impact == "high" and any(
-                k in title.lower() for k in TIER_A_KEYWORDS
+                key in title.lower() for key in TIER_A_KEYWORDS
             )
-            relevante = any(k in title.lower() for k in TIER_A_KEYWORDS)
+            relevant = any(key in title.lower() for key in TIER_A_KEYWORDS)
             if impact not in ("high", "medium"):
                 continue
-            if impact == "medium" and not relevante:
+            if impact == "medium" and not relevant:
                 continue
             time_raw = ev.get("time") or ev.get("date")
+            if not time_raw:
+                continue
+            raw_text = str(time_raw)
+            date_only = len(raw_text) == 10 and raw_text[4:5] == "-"
             try:
-                dt = datetime.fromisoformat(str(time_raw).replace("Z", "+00:00"))
+                if date_only:
+                    event_day = date.fromisoformat(raw_text)
+                    dt = datetime.combine(event_day, dtime(23, 59), BRT)
+                    time_mode = "date"
+                    time_brt = f"{event_day:%d/%m}  · horário não divulgado"
+                else:
+                    dt = datetime.fromisoformat(raw_text.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=UTC)
+                    time_mode = (ev.get("timeMode") or "exact").lower()
+                    time_brt = dt.astimezone(BRT).strftime("%d/%m %H:%M")
             except (TypeError, ValueError):
                 continue
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=UTC)
-            time_mode = (ev.get("timeMode") or "exact").lower()
             events.append({
                 "title": title,
                 "country": country,
                 "impact": "ALTO" if impact == "high" else "MÉDIO",
                 "estrelas": 3 if is_tier_a else 2 if impact == "high" else 1,
-                **vies_evento(title, country, ev.get("forecast"),
-                              ev.get("actual")),
+                **vies_evento(title, country, ev.get("forecast"), ev.get("actual")),
                 "tierA": bool(is_tier_a and time_mode == "exact"),
                 "timeMode": time_mode,
-                "source": ev.get("source") or "biquote",
+                "source": ev.get("source") or "Biquote calendário econômico",
+                "sourceUrl": ev.get("url") if str(ev.get("url") or "").startswith("https://") else None,
                 "timeUtc": dt.astimezone(UTC).isoformat(),
-                "timeBrt": dt.astimezone(BRT).strftime("%d/%m %H:%M"),
-                "forecast": ev.get("forecast") if ev.get("forecast") is not None else "—",
-                "previous": ev.get("previous") if ev.get("previous") is not None else "—",
+                "timeBrt": time_brt,
+                "forecast": ev.get("forecast") if ev.get("forecast") is not None else "?",
+                "previous": ev.get("previous") if ev.get("previous") is not None else "?",
                 "actual": ev.get("actual") if ev.get("actual") is not None else "Aguardando",
             })
     except Exception as e:
         print(f"[calendar] erro Biquote: {e}", flush=True)
-    events.sort(key=lambda e: e["timeUtc"])
+
+    # Agenda BRL: calend?rio p?blico com datas e URLs das fontes oficiais
+    # (BCB/IBGE/ANBIMA/B3). Complementa o feed Biquote, que pode retornar
+    # apenas eventos USD na janela consultada.
+    try:
+        r = requests.get(
+            "https://mesadodolar.com.br/api/v1/agenda",
+            params={"limite": 100}, timeout=20, headers=HEADERS,
+        )
+        r.raise_for_status()
+        payload = r.json()
+        mesa_events = (payload.get("dados") or {}).get("eventos") or []
+        today = datetime.now(BRT).date()
+        existing = {
+            (e["country"], e["title"].strip().casefold(), e["timeBrt"][:5])
+            for e in events
+        }
+        for ev in mesa_events:
+            if (ev.get("pais") or "").strip().casefold() != "brasil":
+                continue
+            try:
+                event_day = date.fromisoformat(str(ev.get("data")))
+            except (TypeError, ValueError):
+                continue
+            if event_day < today - timedelta(days=1) or event_day > today + timedelta(days=7):
+                continue
+            title = (ev.get("evento") or "").strip()
+            if not title:
+                continue
+            tipo = str(ev.get("tipo") or "").strip().lower()
+            if tipo in ("ipca", "copom"):
+                impact, stars = "ALTO", 3
+            elif tipo in ("focus", "fluxo", "ptax-mes", "leilao", "vencimento-dol", "vencimento-swap"):
+                impact, stars = "MÉDIO", 2
+            else:
+                impact, stars = "MÉDIO", 1
+            hora = str(ev.get("hora") or "").strip()
+            if hora:
+                try:
+                    hh, mm = (int(part) for part in hora.split(":", 1))
+                    dt = datetime.combine(event_day, dtime(hh, mm), BRT)
+                    time_mode = "exact"
+                    time_brt = dt.strftime("%d/%m %H:%M")
+                except (TypeError, ValueError):
+                    dt = datetime.combine(event_day, dtime(23, 59), BRT)
+                    time_mode = "date"
+                    time_brt = f"{event_day:%d/%m}  · horário não divulgado"
+            else:
+                dt = datetime.combine(event_day, dtime(23, 59), BRT)
+                time_mode = "date"
+                time_brt = f"{event_day:%d/%m}  · horário não divulgado"
+            key = ("BRL", title.casefold(), time_brt[:5])
+            if key in existing:
+                continue
+            source_url = ev.get("url") if str(ev.get("url") or "").startswith("https://") else None
+            events.append({
+                "title": title,
+                "country": "BRL",
+                "impact": impact,
+                "estrelas": stars,
+                **vies_evento(title, "BRL", None, None),
+                "tierA": bool(stars == 3 and time_mode == "exact"),
+                "timeMode": time_mode,
+                "source": ev.get("fonte") or "Calendário oficial Brasil (Mesa do Dólar)",
+                "sourceUrl": source_url,
+                "sourceChecked": ev.get("conferido_em"),
+                "description": ev.get("por_que_importa") or "Evento econômico brasileiro monitorado.",
+                "timeUtc": dt.astimezone(UTC).isoformat(),
+                "timeBrt": time_brt,
+                "forecast": "?",
+                "previous": "?",
+                "actual": "Aguardando",
+            })
+            existing.add(key)
+        verified = True
+    except Exception as e:
+        print(f"[calendar] complemento Brasil indisponível: {e}", flush=True)
+
+    events.sort(key=lambda event: event["timeUtc"])
     return events, verified
 
 
@@ -2484,16 +2642,27 @@ def agenda_state(events, verified, now_brt):
     now_utc = datetime.now(UTC)
     upcoming = []
     for ev in events:
-        dt = datetime.fromisoformat(ev["timeUtc"])
+        try:
+            dt = datetime.fromisoformat(ev["timeUtc"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        item = dict(ev)
+        if item.get("timeMode") == "date":
+            event_day = dt.astimezone(BRT).date()
+            if now_brt.date() - timedelta(days=1) <= event_day <= now_brt.date() + timedelta(days=7):
+                item["minutesTo"] = None
+                upcoming.append(item)
+            continue
         minutes = (dt - now_utc).total_seconds() / 60
         if minutes >= -45:
-            item = dict(ev)
             item["minutesTo"] = round(minutes)
             upcoming.append(item)
-    # A suspensão termina cinco minutos após o evento. Eventos passados
-    # continuam na agenda por até 45 min, mas não mantêm o viés suspenso.
+
     next_tier_a = next(
-        (e for e in upcoming if e["tierA"] and e["minutesTo"] >= -5), None
+        (e for e in upcoming if e["tierA"] and e.get("minutesTo") is not None
+         and e["minutesTo"] >= -5), None
     )
     alert = None
     if next_tier_a:
@@ -2506,32 +2675,40 @@ def agenda_state(events, verified, now_brt):
                      "text": "Evento iminente — viés congelado"}
         elif m <= 15:
             alert = {"level": "ambar", "event": next_tier_a,
-                     "text": "Revisar stop, evitar abrir/aumentar posição"}
+                     "text": "Revisar stop, evitar abrir/aumentar posi??o"}
+
     ptax_caution = (
         now_brt.weekday() < 5
         and dtime(10, 0) <= now_brt.time() <= dtime(13, 15)
     )
     hoje = now_brt.date()
-    do_dia = [e for e in upcoming
-              if datetime.fromisoformat(e["timeUtc"]).astimezone(BRT).date() == hoje]
-    tier_dia = [e for e in do_dia if e["tierA"]]
+    do_dia = []
+    for event in upcoming:
+        try:
+            event_day = datetime.fromisoformat(event["timeUtc"]).astimezone(BRT).date()
+        except (TypeError, ValueError):
+            continue
+        if event_day == hoje:
+            do_dia.append(event)
+    tier_dia = [event for event in do_dia if event["tierA"]]
     if tier_dia:
         base = (f"Base do dia: {len(tier_dia)} evento(s) 3 estrelas hoje; "
-                f"primeiro {tier_dia[0]['timeBrt'][6:]} BRT "
-                f"{tier_dia[0]['title']} ({tier_dia[0]['country']}) — "
+                f"primeiro {tier_dia[0]['timeBrt']} "
+                f"{tier_dia[0]['title']} ({tier_dia[0]['country']}) ? "
                 f"{tier_dia[0].get('rotulo', 'depende')}. "
-                "Janela de volatilidade perto do horário; viés do "
-                "painel fica suspenso no alerta.")
+                "Janela de volatilidade perto do horário; viés do painel fica suspenso no alerta.")
     elif do_dia:
-        base = (f"Base do dia: sem evento 3 estrelas restante hoje; "
-                f"{len(do_dia)} evento(s) relevante(s) na agenda.")
+        base = (f"Base do dia: sem evento 3 estrelas com horário exato restante; "
+                f"{len(do_dia)} evento(s) relevante(s) de Brasil/EUA na agenda.")
     else:
         base = "Base do dia: nenhum evento relevante restante hoje."
+
+    upcoming.sort(key=lambda event: event.get("timeUtc") or "")
     return {
         "verified": verified,
         "baseDoDia": base,
-        "eventosHoje": do_dia[:12],
-        "events": upcoming[:10],
+        "eventosHoje": do_dia[:16],
+        "events": upcoming[:20],
         "nextTierA": next_tier_a,
         "alert": alert,
         "ptaxCaution": ptax_caution,
@@ -2626,7 +2803,7 @@ def params_loop():
 def calendar_loop():
     events, verified = [], False
     last_fetch = 0.0
-    juros_br, last_juros = None, 0.0
+    juros_br, juros_eua, last_juros = None, None, 0.0
     while True:
         try:
             if time.time() - last_fetch > 3600:
@@ -2634,9 +2811,11 @@ def calendar_loop():
                 last_fetch = time.time()
             if time.time() - last_juros > 3600:
                 juros_br = fetch_juros_brasil()
+                juros_eua = fetch_juros_eua()
                 last_juros = time.time()
             agenda_now = agenda_state(events, verified, datetime.now(BRT))
             agenda_now["jurosBrasil"] = juros_br
+            agenda_now["jurosEua"] = juros_eua
             with LOCK:
                 STATE["agenda"] = agenda_now
             maybe_news_alert(agenda_now)

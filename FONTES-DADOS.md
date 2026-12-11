@@ -39,14 +39,26 @@ Atualizado em 11/12/2026. Regra central: o CHARRAL não depende do Profit Pro ne
 
 ## Gate de uso operacional no VPS
 
-A publica??o de uma vers?o para revis?o visual/t?cnica n?o libera o CHARRAL para opera??o de mercado. O gate operacional permanece condicionado a:
-1. DOLAnterior com fonte p?blica/gratuita v?lida para o DOL cheio e timestamp do preg?o de refer?ncia.
-2. USDComercial com candle spot exato 16:55?17:00 BRT confirmado por fonte independente na mesma vela; PTAX n?o ? substituto.
-3. DXY0855 aprovado no teste real da vela exata e valida??o independente.
-4. Coletores executando no servidor com retentativa, persist?ncia, freshness checks e logs, sem depender do PC local.
-5. VPS validado com o PC local desligado, sem perda de coleta ou persist?ncia.
+A publicacao para revisao visual/tecnica nao libera o CHARRAL para operacao de mercado. O gate operacional continua condicionado a:
+1. DOLAnterior vindo de contrato cheio, com sessao de referencia identificada e cotacao valida; nao confundir ultimo preco com ajuste oficial.
+2. USDComercial com candle spot exato 16:55-17:00 BRT confirmado por fonte independente na mesma vela; PTAX nao e substituto.
+3. DXY0855 do pregao atual somente apos a vela exata 08:50-08:55 BRT e validacao independente.
+4. Coletores executando no servidor com retentativa, persistencia, freshness checks e logs, sem depender do PC local.
+5. VPS validado com o PC local desligado, sem perda de coleta ou persistencia.
 
-Estado atual: o usu?rio autorizou a publica??o de revis?o no VPS mesmo com o gate pendente, desde que os bloqueios de integridade permane?am ativos. Isso n?o ? aprova??o para operar. DOL cheio segue sem fechamento p?blico/gratuito validado; spot USD/BRL ao vivo segue sem cota??o fresca confirmada; DXY0855 permanece pendente at? a vela exata. O sistema deve manter os campos ausentes como null e suspender n?veis/alertas dependentes. Nunca substituir DOL por WDO, ajuste, PTAX ou pre?o parcial.
+Estado atual em 11/12/2026: DOLAnterior foi recuperado via cotacao publica B3 do contrato cheio DOLF27: `curPrc=5793.5` pontos, consulta capturada em 11/12 03:14 BRT, sessao 10/12 inferida porque o mercado estava fechado/pre-abertura. A API publica nao fornece timestamp individual do ultimo negocio; por isso o codigo so aceita esse fallback na janela fechada, com snapshot recente e cross-check de OHLC/ultimo entre DOLF27 e WDOF27. Para 10/12: DOL max/min 5804.5/5720.0; WDO max/min 5805.0/5719.5; diferencas max/min/ultimo 0.5/0.5/1.0 ponto. O WDO e apenas verificacao de coerencia da sessao; nunca fornece o valor de DOLAnterior. `5793.5` e ultimo preco publico do contrato cheio, nao ajuste/settlement oficial.
+
+DXY do ultimo pregao: `+0.22%` (10/12), fechamento da vela exata 08:50-08:55 BRT do Yahoo DX-Y.NYB como valor principal; Biquote DXY valida a mesma vela como cross-check (diferenca 0.001). O fechamento diario anterior ainda vem do Biquote; o codigo calcula a variacao usando o close Yahoo. A vela de 11/12 ainda nao fechou e deve continuar provisoria ate 08:55. USDComercial: `5780.75` pontos, candle spot 10/12 16:55-17:00 validado; spot atual segue indisponivel. Assim, os niveis Frajola podem ser calculados como PROVISORIOS com DOL e DXY do ultimo pregao, mas preco WDO estimado e alertas dependentes de spot atual continuam bloqueados. Nunca usar WDO, PTAX, ajuste ou cotacao stale como substituto de DOL cheio.
+
+### Fallback de cotacao publica B3 para DOL cheio
+
+Endpoint: `https://cotacao.b3.com.br/mds/api/v1/instrumentQuotation/{contrato}`. O codigo consulta o contrato cheio vigente e o WDO vigente apenas para cross-check. Rejeita fora da janela de fechamento/pre-abertura, snapshot com mais de 5 minutos, volume zero, OHLC inconsistente, diferenca DOL/WDO acima de 1.5 ponto ou preco fora do tick de 0.5. `Msg.dtTm` e timestamp da consulta, nao timestamp do negocio; a sessao de referencia e inferida a partir da janela de mercado fechado e da coerencia dos dois contratos. Se qualquer condicao falhar, DOLAnterior permanece null e os niveis dependentes ficam bloqueados. A coleta automatizada do BDI PDF/hub historico da B3 continua proibida; o BDI so pode ser usado manualmente para auditoria.
+
+### Grafico e agenda
+
+O grafico apresenta velas estimadas a partir de Yahoo BRL=X + basis, nao negocios executados do WDO. O codigo filtra pontos fora do horario B3 (09:00-18:30) para nao desenhar cotacoes congeladas de pos-mercado; o timeframe Pregao, quando nao ha candles hoje, mostra a ultima sessao disponivel. As linhas MaxDol/MinDol/Preco Justo sao calculadas pelos parametros Frajola; WDO MAX/MIN D-1 sao referencias separadas do contrato mini.
+
+A agenda combina eventos Brasil (Mesa/IBGE/BCB) e EUA (Biquote), agrupados por pais. Eventos sem horario exato aparecem na agenda, mas nao geram contagem regressiva nem alertas temporizados. Juros EUA exibem curva diaria oficial Treasury 2Y/5Y/10Y; Brasil exibe Selic/CDI e Focus. A serie SGS da Selic e limitada a data atual para rejeitar observacoes futuras.
 
 ## Histórico e replay
 
@@ -68,6 +80,6 @@ Estado atual: o usu?rio autorizou a publica??o de revis?o no VPS mesmo com o gat
 - Próximo passo: durante o próximo pregão, testar `exchangerate.dev` na mesma janela de observação de Biquote/Yahoo e continuar procurando uma fonte pública, gratuita e autorizada para o último negócio/fechamento do DOL cheio. Não automatizar páginas B3 vedadas.
 
 
-## Publicacao de revisao no VPS ? 11/12/2026
+## Publicacao de revisao no VPS - 11/12/2026
 
 A versao `85935f7` foi publicada em `https://charral.4dtech.com.br/` por autorizacao explicita do usuario para revisao visual/tecnica. O container `charral-app` esta healthy; `/health` e `/api/state` publicos respondem HTTP 200. A publicacao nao altera o gate de uso operacional: DOL cheio continua null, spot atual continua null e nao confiavel, DXY0855 ainda nao e final. Os bloqueios de niveis e alertas dependentes permanecem obrigatorios. Nao usar a versao publicada como sinal de operacao ate todos os criterios do gate acima passarem.

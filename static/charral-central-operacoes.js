@@ -49,7 +49,7 @@ const S = {
 const nowMs = () => S.serverMs===null ? null : S.serverMs+(performance.now()-S.serverPerf);
 const setConnection = state => {
   const wrap=$('#connWrap'), text=$('#connLabel');
-  if(text) text.textContent=state==='ok'?'API ONLINE':state==='stale'?'API COM ALERTA':'SEM CONEXÃO';
+  if(text) text.textContent=state==='ok'?'DADOS CONECTADOS':state==='stale'?'DADOS DESATUALIZADOS':'SEM CONEXÃO';
   if(wrap) wrap.classList.toggle('paused',state!=='ok');
 };
 const toast = (type,title,message) => {
@@ -133,7 +133,7 @@ function renderClock(){
 }
 function sourceValid(key,item,params,state){
   const src=String(item?.source||'').toLowerCase();
-  if(item?.value===null||item?.value===undefined||params?.ok===false)return false;
+  if(item?.value===null||item?.value===undefined)return false;
   const ms=parseServerTime(state?.nowBrt)||nowMs();if(ms===null)return false;
   const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(ms));
   const current=[parts.find(p=>p.type==='year')?.value,parts.find(p=>p.type==='month')?.value,parts.find(p=>p.type==='day')?.value].join('-');
@@ -145,7 +145,7 @@ function sourceValid(key,item,params,state){
   if(key==='TaxaDI')return src.includes('sgs 4389');
   if(key==='USDComercial')return src.includes('biquote usdbrl');
   if(key==='DiasDI')return src.includes('b3');
-  if(key==='DOLAnterior')return src.includes('mesa do dólar')||src.includes('mesa do dolar');
+  if(key==='DOLAnterior')return (src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('b3 api publica dol')&&src.includes('sessao')&&src.includes('wdo')&&src.includes('cross-check'));
   return false;
 }
 function renderBias(bias,agenda){
@@ -222,18 +222,28 @@ function findSignal(signals,name){
 }
 function renderPanorama(state){
   const signals=state.bias?.signals||[];
-  const map={eur:'EUR/USD',jpy:'USD/JPY',dxy:'DXY',zf:'Juros EUA 5 anos (ZF)',zn:'Juros EUA 10 anos (ZN)'};
+  const map={eur:'EUR/USD',jpy:'USD/JPY',dxy:'DXY'};
   $$('[data-pg]').forEach(el=>{
-    const s=findSignal(signals,map[el.dataset.pg]);if(!s){el.textContent='—';return;}
-    el.textContent=s.kind==='bp'?signed(s.change,0,' bp'):signed(s.change,2);
-    el.className='mono '+(s.stale?'stale':parseFloat(s.contribution)>0?'up':parseFloat(s.contribution)<0?'dn':'nt');
+    const signal=findSignal(signals,map[el.dataset.pg]);
+    if(!signal){el.textContent='\u2014';return;}
+    el.textContent=signal.kind==='bp'?signed(signal.change,0,' bp'):signed(signal.change,2);
+    el.className='mono '+(signal.stale?'stale':parseFloat(signal.contribution)>0?'up':parseFloat(signal.contribution)<0?'dn':'nt');
   });
+  const us=state.agenda?.jurosEua;
+  for(const [key,field] of [['twoYear','twoYear'],['fiveYear','fiveYear'],['tenYear','tenYear']]){
+    const el=$(`[data-usrate="${key}"]`),value=parseFloat(us?.[field]);
+    if(el){el.textContent=us?.ok&&Number.isFinite(value)?number(value,2)+'%':'\u2014';el.className='mono '+(us?.ok?'nt':'stale');}
+  }
+  const usNote=$('[data-usrate-note]');
+  if(usNote)usNote.textContent=us?.ok
+    ?`Treasury \u00b7 fechamento ${us.data} \u00b7 coleta ${us.atualizadoEm||'\u2014'}. ${us.nota||'Curva di\u00e1ria oficial.'}`
+    :'Curva di\u00e1ria Treasury indispon\u00edvel; taxas n\u00e3o ser\u00e3o presumidas.';
   const es=findSignal(signals,'S&P Futuro'),nq=findSignal(signals,'Nasdaq Futuro');
-  for(const [s,id,svg] of [[es,'esVar','#sparkES'],[nq,'nqVar','#sparkNQ']]){
-    const val=$('#'+id);if(val){val.textContent=s?signed(s.change,2):'—';val.className='sp-v mono '+(!s||s.stale?'':parseFloat(s.contribution)>0?'up':parseFloat(s.contribution)<0?'dn':'nt');}
+  for(const [signal,id,svg] of [[es,'esVar','#sparkES'],[nq,'nqVar','#sparkNQ']]){
+    const val=$('#'+id);if(val){val.textContent=signal?signed(signal.change,2):'\u2014';val.className='sp-v mono '+(!signal||signal.stale?'':parseFloat(signal.contribution)>0?'up':parseFloat(signal.contribution)<0?'dn':'nt');}
     const target=$(svg);if(target)target.innerHTML='';
     const detail=target?.parentElement?.querySelector('.sp-p');
-    if(detail)detail.textContent=s?(s.stale?'dado antigo · fora do score':'variação real do feed · sem série intradiária disponível'):'série não fornecida pelo feed';
+    if(detail)detail.textContent=signal?(signal.stale?'dado antigo \u00b7 fora do score':'varia\u00e7\u00e3o real do feed \u00b7 sem s\u00e9rie intradi\u00e1ria dispon\u00edvel'):'s\u00e9rie n\u00e3o fornecida pelo feed';
   }
   const jb=state.agenda?.jurosBrasil,juros=$('#jurosbr');
   if(juros){
@@ -241,20 +251,23 @@ function renderPanorama(state){
     const vals=jb?.ok?[
       ['Selic meta',jb.selicMeta,'%'],['CDI',jb.cdiAnual,'% a.a.'],
       ['Focus Selic',jb.focusSelic?.mediana,'%'],['Focus IPCA',jb.focusIpca?.mediana,'%'],
-      ['Focus câmbio',jb.focusCambio?.mediana,' R$']
+      ['Focus c\u00e2mbio',jb.focusCambio?.mediana,' R$']
     ]:null;
-    rows.forEach((row,i)=>{const v=vals?.[i],b=$('b',row);if(b)b.textContent=v&&v[1]!==null&&v[1]!==undefined?number(v[1],2)+(v[2]||''):'—';});
-    const note=juros.querySelector('.note');if(note&&!jb?.ok)note.textContent='Dados de juros Brasil indisponíveis na consulta BCB/Focus.';
+    rows.forEach((row,i)=>{const v=vals?.[i],b=$('b',row);if(b)b.textContent=v&&v[1]!==null&&v[1]!==undefined?number(v[1],2)+(v[2]||''):'\u2014';});
+    const note=$('#jurosBrMeta');
+    if(note)note.textContent=jb?.ok
+      ?`BCB SGS \u00b7 Selic ${jb.selicData||'data n\u00e3o informada'} \u00b7 Focus ${jb.focusData||'data n\u00e3o informada'}. Selic/CDI elevados favorecem o carry do real; proje\u00e7\u00f5es Focus mostram a expectativa do mercado.`
+      :'Dados de juros Brasil indispon\u00edveis na consulta BCB/Focus; valores n\u00e3o ser\u00e3o presumidos.';
   }
 }
 function renderPrice(state){
-  const p=state.price||{},price=parseFloat(p.estimadoWdo),spot=parseFloat(p.spot),basis=parseFloat(p.basis),priceOk=Number.isFinite(price)&&p.confiavel!==false;
-  $('#estPrice').textContent=priceOk?integer(price):'—';
+  const p=state.price||{},price=parseFloat(p.estimadoWdo),spot=parseFloat(p.spot),basis=parseFloat(p.basis);
+  $('#estPrice').textContent=Number.isFinite(price)?integer(price):'—';
   $('#spotVal').textContent=Number.isFinite(spot)?number(spot,1):'—';
   $('#basisVal').textContent=Number.isFinite(basis)?number(basis,1)+' pts':'—';
   $('#dolRefVal').textContent=!p.mesa?.stale&&Number.isFinite(parseFloat(p.mesa?.preco))?integer(p.mesa.preco):'—';
   $('#estUpdated').textContent=p.spotTimestamp||p.atualizadoEm||state.updatedAt||'—';
-  $('#sidePrice').textContent=priceOk?integer(price):'—';
+  $('#sidePrice').textContent=Number.isFinite(price)?integer(price):'—';
   const status=$('#precoCard .pill');
   if(status){
     const hasQuote=Number.isFinite(price),staleMesa=p.mesa?.stale===true;
@@ -267,14 +280,33 @@ function renderPrice(state){
   $('#sideUpd').textContent=fmtTime(parseServerTime(state.updatedAt)||nowMs());
 }
 function renderLevels(state){
-  const levels=state.levels||{},price=state.price?.confiavel===false?NaN:parseFloat(state.price?.estimadoWdo);
-  const defs=[['max','maxima','Máxima · MaxDol','#FFB020'],['abe','abertura','Abertura · AberturaDol','#4DA3FF'],['pj','precoJusto','Preço Justo','#A78BFA'],['min','minima','Mínima · MinDol','#2DD4BF']];
+  const levels=state.levels||{},params=state.params||{},items=params.items||[];
+  const dolItem=items.find(item=>item.key==='DOLAnterior'),dxyItem=items.find(item=>item.key==='DXY0855');
+  const dolMissing=!Number.isFinite(parseFloat(dolItem?.value));
+  const dxyPrevious=!params.dxyFinal&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
+  const status=$('#levelStatus');
+  if(status){
+    status.className='level-status '+(!state.levels?'pending':levels.provisorio?'pending':'ok');
+    if(!state.levels){
+      const dxyText=dxyPrevious?`DXY ${params.dxyAnteriorData}: ${signed(dxyItem.value,2)} (refer\u00eancia provis\u00f3ria)`:'DXY 08:55 aguardando valida\u00e7\u00e3o';
+      status.textContent=dolMissing
+        ?`N\u00edveis Frajola bloqueados: falta o fechamento do DOL cheio de ${params.diaReferencia||'D-1'}. ${dxyText}. O DXY final do preg\u00e3o ser\u00e1 capturado ap\u00f3s a vela 08:50\u201308:55 BRT.`
+        :`Aguardando os demais par\u00e2metros di\u00e1rios. ${dxyText}.`;
+    }else{
+      status.textContent=levels.provisorio
+        ?`N\u00edveis PROVIS\u00d3RIOS com DXY do \u00faltimo preg\u00e3o (${params.dxyAnteriorData||'D-1'}). Ser\u00e3o finalizados ap\u00f3s a vela exata 08:50\u201308:55 BRT.`
+        :'N\u00edveis finais do preg\u00e3o: base di\u00e1ria e DXY 08:55 validados.';
+    }
+  }
+  const price=state.price?.confiavel===false?NaN:parseFloat(state.price?.estimadoWdo);
+  const defs=[['max','maxima','M\u00e1xima \u00b7 MaxDol','#FFB020'],['abe','abertura','Abertura \u00b7 AberturaDol','#4DA3FF'],['pj','precoJusto','Pre\u00e7o Justo','#A78BFA'],['min','minima','M\u00ednima \u00b7 MinDol','#2DD4BF']];
   $('#levelRows').innerHTML=defs.map(([key,field,name,color])=>{
-    const v=parseFloat(levels[field]),valid=Number.isFinite(v),d=valid&&Number.isFinite(price)?distance(price,v):null;
+    const value=parseFloat(levels[field]),valid=!!state.levels&&Number.isFinite(value),d=valid&&Number.isFinite(price)?distance(price,value):null;
     const enabled=S.config?.levelAlerts?.[field]!==false;
+    const context=!state.levels?'bloqueado: DOL cheio pendente':levels.provisorio?'base provis\u00f3ria \u00b7 DXY D-1':'n\u00edvel fixo do preg\u00e3o';
     return `<div class="lv" data-level="${key}"><span class="lv-ic" style="background:${color}"></span>
-      <div class="lv-info"><span class="nm">${name}</span><span class="vl">${valid?number(v,1):'aguardando'}</span></div>
-      <div class="lv-right"><span class="lv-dist mono">${d?`${d.points} pts ${d.side}`:'—'}</span><span class="lv-ctx">${levels.provisorio?'nível provisório':'nível fixo do pregão'}</span></div>
+      <div class="lv-info"><span class="nm">${name}</span><span class="vl">${valid?number(value,1):dolMissing?'aguardando DOL':'aguardando DXY'}</span></div>
+      <div class="lv-right"><span class="lv-dist mono">${d?`${d.points} pts ${d.side}`:'\u2014'}</span><span class="lv-ctx">${context}</span></div>
       <button class="bell" data-alert="${key}" aria-pressed="${enabled}" title="Alternar alerta de ${name}"><svg class="ic" style="width:15px;height:15px"><use href="#${enabled?'i-bell':'i-bell-off'}"/></svg></button></div>`;
   }).join('');
 }
@@ -283,9 +315,9 @@ const EXT_DEFS=[
   ['i7','ext1Inf','EXT1 INF +7','#3ADF7C'],['i11','ext2Inf','EXT2 INF −11','#3ADF7C'],['i145','ext3Inf','EXT3 INF −14,5','#3ADF7C']
 ];
 function renderExtremosVtc(state){
-  const ext=state.extremos,price=state.price?.confiavel===false?NaN:parseFloat(state.price?.estimadoWdo),levelsAll=state.levelsAll||[];
+  const ext=state.extremos,price=parseFloat(state.price?.estimadoWdo),levelsAll=state.levelsAll||[];
   if(ext){
-    const sub=$('#extremosSub');if(sub)sub.textContent=`Pregão anterior ${ext.referencia||'—'} · ${ext.contrato||'contrato não informado'} máxima ${number(ext.maximaAnterior,1)} · mínima ${number(ext.minimaAnterior,1)} · ${ext.fonte||'fonte não informada'}. Não substitui DOL cheio.`;
+    const sub=$('#extremosSub');if(sub)sub.textContent=`Pregão anterior ${ext.referencia||'—'} · WDO máxima ${number(ext.maximaAnterior,1)} · mínima ${number(ext.minimaAnterior,1)}.`;
     $('#extRows').innerHTML=EXT_DEFS.map(([id,key,label,color])=>{
       const v=parseFloat(ext.levels?.[key]),d=Number.isFinite(v)&&Number.isFinite(price)?distance(price,v):null;
       const item=levelsAll.find(x=>x.key===key),confluence=item?.confluence>=2;
@@ -317,26 +349,71 @@ function renderExtremosVtc(state){
   const partialHost=$('#ptaxPartials');
   if(partialHost)partialHost.innerHTML=partials.length?partials.map(p=>`<span>${escapeHtml(p.tipo)} ${escapeHtml(p.hora)} · <b>${number(parseFloat(p.venda)/1000,4)}</b></span>`).join(''):'';
 }
-function renderParams(params){
+function renderParams(params,state){
   if(!params)return;
   const items=params.items||[],meta=$('#paramsMeta');
-  if(meta)meta.textContent=`Base ${params.diaReferencia||'—'} → pregão ${params.diaOperacao||'—'} · coletado ${params.atualizadoEm||'—'}`;
-  const defs=[['DOLAnterior','pts',0],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','pregões',0]];
+  const dxyItem=items.find(item=>item.key==='DXY0855');
+  const dxyPrevious=!params.dxyFinal&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
+  if(meta){
+    const dxyLabel=params.dxyFinal?'DXY 08:55 final':dxyPrevious?`DXY ${params.dxyAnteriorData} provis\u00f3rio at\u00e9 08:55`:'DXY 08:55 pendente';
+    meta.textContent=`Base ${params.diaReferencia||'\u2014'} \u00b7 preg\u00e3o ${params.diaOperacao||'\u2014'} \u00b7 coletado ${params.atualizadoEm||'\u2014'} \u00b7 ${dxyLabel}`;
+  }
+  const defs=[['DOLAnterior','pts',1],['DXY0855','%',2],['TaxaDI','% a.a.',2],['USDComercial','pts',2],['DiasDI','preg\u00f5es',0]];
   $('#paramsGrid').innerHTML=defs.map(([key,unit,digits],i)=>{
-    const item=items.find(x=>x.key===key),valid=sourceValid(key,item,params);
-    let value='AGUARDANDO VALIDAÇÃO',raw='';
+    const item=items.find(x=>x.key===key),previous=key==='DXY0855'&&dxyPrevious;
+    const valid=sourceValid(key,item,params,state)||previous;
+    let value='AGUARDANDO VALIDA\u00c7\u00c3O',raw='',pendingClass='';
     if(valid){
       const n=parseFloat(item.value);
-      const display=key==='TaxaDI'?Math.trunc(n*1000)/1000:['USDComercial','DOLAnterior','DiasDI'].includes(key)?Math.trunc(n):Number(n.toFixed(digits));
-      value=number(display,digits);raw=String(display);
+      const display=key==='DiasDI'?Math.trunc(n):Number(n.toFixed(digits));
+      value=key==='DXY0855'?signed(display,digits,''):number(display,digits);raw=String(display);
+    }else if(key==='DOLAnterior'){
+      value='AGUARDANDO DOL CHEIO';pendingClass=' pending';
     }
-    const badge=key==='DXY0855'?(valid?'<span class="pill g" style="font-size:8px;padding:1px 5px">REAL 08:55</span>':'<span class="pill a" style="font-size:8px;padding:1px 5px">PENDENTE</span>'):'';
+    let badge='';
+    if(key==='DXY0855')badge=params.dxyFinal
+      ?'<span class="pill g" style="font-size:8px;padding:1px 5px">REAL 08:55</span>'
+      :previous?'<span class="pill b" style="font-size:8px;padding:1px 5px">\u00daLTIMO PREG\u00c3O</span>'
+      :'<span class="pill a" style="font-size:8px;padding:1px 5px">PENDENTE</span>';
+    if(key==='DOLAnterior'&&!valid)badge='<span class="pill r" style="font-size:8px;padding:1px 5px">BLOQUEIA N\u00cdVEIS</span>';
+    if(key==='DOLAnterior'&&valid)badge='<span class="pill g" style="font-size:8px;padding:1px 5px">B3 D-1</span>';
+    let source=previous?(params.dxyAnteriorFonte||item?.source):item?.source;
+    if(key==='DXY0855'&&source){
+      const m=source.match(/^Biquote DXY \(Broker 1\) M5 ([^;]+) close=([0-9.]+); Yahoo DX-Y\.NYB same candle=([0-9.]+) (.*)$/);
+      if(m)source=`Yahoo DX-Y.NYB M5 ${m[1]} close=${m[3]}; Biquote DXY same candle=${m[2]} ${m[4]}`;
+    }
     return `<div class="param"><button class="copy" data-copy="${escapeHtml(raw)}" title="Copiar ${key}" ${valid?'':'disabled'}><svg class="ic"><use href="#i-copy"/></svg></button>
-      <div class="p-idx">${i+1}</div><div class="p-nm">${key} ${badge}</div><div class="p-vl">${value} <small>${unit}</small></div>
-      <div class="p-src">${escapeHtml(item?.source||'fonte ainda não validada')}</div></div>`;
+      <div class="p-idx">${i+1}</div><div class="p-nm">${key} ${badge}</div><div class="p-vl${pendingClass}">${value} <small>${unit}</small></div>
+      <div class="p-src">${escapeHtml(source||'fonte ainda n\u00e3o validada')}</div></div>`;
   }).join('');
-  const checks=params.checks||[];const check=$('#paramsChecks');
-  if(check)check.textContent=checks.length?checks.join(' · '):'Validações de origem aguardando retorno do backend.';
+  const checks=params.checks||[],notes=[];
+  if(!Number.isFinite(parseFloat(items.find(item=>item.key==='DOLAnterior')?.value)))notes.push('Fechamento DOL cheio pendente \u2014 MaxDol, MinDol e Abertura aguardam esse dado.');
+  if(dxyPrevious)notes.push(`DXY ${params.dxyAnteriorData} ${signed(dxyItem.value,2)} \u00b7 refer\u00eancia provis\u00f3ria; a vela do preg\u00e3o atual s\u00f3 fecha \u00e0s 08:55 BRT.`);
+  const check=$('#paramsChecks');
+  if(check)check.textContent=[...notes,...checks].join(' \u00b7 ')||'Fontes e par\u00e2metros validados pelo backend.';
+}
+function buildParamsClipboard(){
+  const params=S.state?.params||{},items=params.items||[];
+  const item=key=>items.find(value=>value.key===key);
+  const get=key=>{
+    const value=item(key);if(value?.value===null||value?.value===undefined)return null;
+    if(key==='DXY0855'&&!params.dxyFinal&&params.dxyAnteriorData)return value.value;
+    return sourceValid(key,value,params,S.state)?value.value:null;
+  };
+  const dol=get('DOLAnterior'),dxy=get('DXY0855'),di=get('TaxaDI'),usd=get('USDComercial'),days=get('DiasDI');
+  const dxyText=dxy===null?'PENDENTE':params.dxyFinal?`${signed(dxy,2)} \u00b7 final 08:55`:`${signed(dxy,2)} \u00b7 \u00faltimo preg\u00e3o ${params.dxyAnteriorData||'D-1'} \u00b7 PROVIS\u00d3RIO`;
+  return [
+    'CHARRAL \u2014 PAR\u00c2METROS DI\u00c1RIOS',
+    `Refer\u00eancia: ${params.diaReferencia||'\u2014'}`,
+    `Preg\u00e3o: ${params.diaOperacao||'\u2014'}`,
+    `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':number(dol,1)+' pontos'}`,
+    `DXY0855: ${dxyText}`,
+    `TaxaDI: ${di===null?'PENDENTE':number(di,2)+'% a.a.'}`,
+    `USDComercial: ${usd===null?'PENDENTE':number(usd,2)+' pontos'}`,
+    `DiasDI: ${days===null?'PENDENTE':number(days,0)+' preg\u00f5es'}`,
+    'Ajuste F10: \u00b124 pontos',
+    `N\u00edveis Frajola: ${S.state?.levels?(S.state.levels.provisorio?'PROVIS\u00d3RIOS':'FINAIS'):'BLOQUEADOS at\u00e9 validar DOL cheio'}`
+  ].join('\n');
 }
 function renderSummary(preOpen){
   const target=$('#resumoText');if(!target)return;
@@ -350,16 +427,22 @@ function countdown(ms){
 function renderEvent(agenda){
   const events=(agenda.events||agenda.eventosHoje||[]).filter(e=>e.tierA);
   const now=nowMs()||Date.now();
-  const isPublished=e=>e.actual!==null&&e.actual!==undefined&&e.actual!==''||e.atual!==null&&e.atual!==undefined&&e.atual!=='';
+  const isPublished=e=>{const value=String(e.actual??e.atual??'').trim().toLowerCase();return !!value&&!['aguardando','\u2014','-','n/a'].includes(value);};
   const ev=events.find(e=>{const t=parseUtc(e.timeUtc);return t!==null&&t>=now&&!isPublished(e);})||events.find(e=>{const t=parseUtc(e.timeUtc);return t!==null&&t>=now;})||null;
   const chip=$('#evtChip');
   if(!ev){
-    $('#evtCount').textContent='—';$('#evtCount').className='mono up';
-    $('#evtName').textContent='Nenhum evento 3★ futuro informado pela agenda.';
-    $('#evtState').textContent='SEM EVENTO';$('#evtState').className='pill';
-    $('#evtBar').style.width='100%';$('#evtPrev').textContent='—';$('#evtAnt').textContent='—';
-    $('#evtHint').textContent=agenda.verified?'Agenda confirmada; sem evento 3★ futuro.':'Agenda ainda não validada.';
-    chip?.classList.add('done');chip?.classList.remove('soon');$('#evtChipTime').textContent='sem evento 3★';return;
+    const all=agenda.events||agenda.eventosHoje||[];
+    const brl=all.filter(e=>e.country==='BRL').length,usd=all.filter(e=>e.country==='USD').length;
+    $('#evtCount').textContent='\u2014';$('#evtCount').className='mono up';
+    $('#evtName').textContent=agenda.verified
+      ?`Sem evento 3\u2605 com hor\u00e1rio exato. Agenda: Brasil ${brl} \u00b7 EUA ${usd}.`
+      :'Agenda econ\u00f4mica Brasil/EUA ainda n\u00e3o validada.';
+    $('#evtState').textContent='SEM EVENTO 3\u2605';$('#evtState').className='pill';
+    $('#evtBar').style.width='100%';$('#evtPrev').textContent='\u2014';$('#evtAnt').textContent='\u2014';
+    $('#evtHint').textContent=agenda.verified
+      ?'Eventos sem hor\u00e1rio confirmado permanecem na agenda, mas n\u00e3o geram contagem regressiva ou alerta de hor\u00e1rio.'
+      :'Aguardando confirma\u00e7\u00e3o das fontes oficiais do Brasil e dos Estados Unidos.';
+    chip?.classList.add('done');chip?.classList.remove('soon');$('#evtChipTime').textContent='agenda Brasil + EUA';return;
   }
   const t=parseUtc(ev.timeUtc),rem=t-now,minutes=Math.ceil(rem/60000),soon=rem<=15*60000&&rem>=0;
   $('#evtCount').textContent=countdown(rem);$('#evtCount').className='mono'+(soon?' soon':'');
@@ -386,39 +469,53 @@ function renderEvent(agenda){
 function renderAgenda(state){
   const agenda=state.agenda||{},events=agenda.events||agenda.eventosHoje||[],rows=$('#agendaRows');
   const ordered=[...events].sort((a,b)=>(parseUtc(a.timeUtc)||0)-(parseUtc(b.timeUtc)||0)),now=nowMs()||Date.now();
-  const tier=ordered.filter(e=>e.tierA);
+  const tier=ordered.filter(event=>event.tierA),brl=ordered.filter(event=>event.country==='BRL').length,usd=ordered.filter(event=>event.country==='USD').length;
   $('#agendaStats').textContent=agenda.verified
-    ?`${tier.length} evento(s) de 3 estrelas na janela consultada · ${agenda.baseDoDia||''}`
-    :'Calendário econômico não confirmado pela fonte; eventos não serão presumidos.';
-  rows.innerHTML=ordered.length?ordered.map(e=>{
-    const t=parseUtc(e.timeUtc),mins=t===null?null:Math.round((t-now)/60000);
-    const actual=e.actual??e.atual??null,forecast=e.forecast??e.prev??'—',previous=e.previous??e.ant??'—';
-    const published=actual!==null&&actual!==undefined&&actual!=='';
-    const soon=!published&&mins!==null&&mins<=15&&mins>=0;
-    const state=published?'<span class="pill g">DIVULGADO</span>':soon?`<span class="pill a">EM ${Math.max(0,mins)} MIN</span>`:'<span class="pill b">AGUARDANDO</span>';
+    ?`Brasil ${brl} \u00b7 EUA ${usd} \u00b7 ${tier.length} evento(s) 3\u2605 com hor\u00e1rio exato. ${agenda.baseDoDia||''}`
+    :'Calend\u00e1rio Brasil/EUA n\u00e3o confirmado pelas fontes; eventos n\u00e3o ser\u00e3o presumidos.';
+  const renderRow=e=>{
+    const time=parseUtc(e.timeUtc),mins=time===null?null:Math.round((time-now)/60000);
+    const actual=e.actual??e.atual??null,actualText=String(actual??'').trim().toLowerCase();
+    const published=!!actualText&&!['aguardando','\u2014','-','n/a'].includes(actualText);
+    const dateOnly=e.timeMode==='date',soon=!published&&!dateOnly&&mins!==null&&mins<=15&&mins>=0;
+    const status=published?'<span class="pill g">DIVULGADO</span>':dateOnly?'<span class="pill b">SEM HOR\u00c1RIO</span>':soon?`<span class="pill a">EM ${Math.max(0,mins)} MIN</span>`:'<span class="pill b">AGUARDANDO</span>';
+    const country=e.country==='BRL'?'BRASIL':e.country==='USD'?'EUA':e.country||'\u2014';
+    const sourceUrl=String(e.sourceUrl||'').startsWith('https://')?String(e.sourceUrl):'';
+    const source=e.source?`Fonte: ${escapeHtml(e.source)}`:'';
+    const sourceLink=sourceUrl?` \u00b7 <a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">abrir fonte</a>`:'';
+    const description=e.description||e.rotulo||'Evento econ\u00f4mico monitorado pela agenda.';
+    const stars=Number(e.estrelas)|| (e.tierA?3:2);
     return `<div class="ag-row ${soon?'soon':''}">
-      <div class="ag-time"><b class="mono">${escapeHtml(e.timeBrt||(t?fmtHM(t)+' BRT':'—'))}</b><span>${escapeHtml(e.country||'')}</span></div>
-      <span class="ag-stars">${e.tierA?'★★★':'★★'}</span>
-      <div class="ag-main"><div class="nm">${escapeHtml(e.title||e.name||'Evento')} <span class="cur">${escapeHtml(e.country||'')}</span> ${state}</div>
-      <div class="hint">${escapeHtml(e.rotulo||e.description||'Evento econômico monitorado pela agenda.')}</div></div>
-      <div class="ag-nums"><div><span>forecast</span><b class="mono">${escapeHtml(forecast)}</b></div>
-      <div><span>anterior</span><b class="mono">${escapeHtml(previous)}</b></div>
-      <div><span>atual</span><b class="mono ${published?'up':''}">${published?escapeHtml(actual):'—'}</b></div></div>
+      <div class="ag-time"><b class="mono">${escapeHtml(e.timeBrt||(time?fmtHM(time)+' BRT':'\u2014'))}</b><span>${country}</span></div>
+      <span class="ag-stars">${stars>=3?'\u2605\u2605\u2605':stars===2?'\u2605\u2605':'\u2605'}</span>
+      <div class="ag-main"><div class="nm">${escapeHtml(e.title||e.name||'Evento')} <span class="cur">${country}</span> ${status}</div>
+      <div class="hint">${escapeHtml(description)}</div>
+      ${source?`<div class="ag-source">${source}${sourceLink}</div>`:''}</div>
+      <div class="ag-nums"><div><span>forecast</span><b class="mono">${escapeHtml(e.forecast??e.prev??'\u2014')}</b></div>
+      <div><span>anterior</span><b class="mono">${escapeHtml(e.previous??e.ant??'\u2014')}</b></div>
+      <div><span>atual</span><b class="mono ${published?'up':''}">${published?escapeHtml(actual):'\u2014'}</b></div></div>
     </div>`;
-  }).join(''):'<div class="dr-empty">Nenhum evento restante informado pela agenda.</div>';
+  };
+  const groups=[{key:'BRL',label:'BRASIL \u00b7 BCB / IBGE'},{key:'USD',label:'ESTADOS UNIDOS \u00b7 FED / BLS'}];
+  const grouped=groups.map(group=>{
+    const list=ordered.filter(event=>event.country===group.key);
+    return list.length?`<section class="ag-country-group"><div class="ag-country-head">${group.label} \u00b7 ${list.length} evento(s)</div>${list.map(renderRow).join('')}</section>`:'';
+  }).join('');
+  const other=ordered.filter(event=>!['BRL','USD'].includes(event.country));
+  rows.innerHTML=ordered.length?grouped+(other.length?other.map(renderRow).join(''):''):'<div class="dr-empty">Nenhum evento restante informado pelas fontes.</div>';
   renderEvent(agenda);
 }
 function renderHeader(state){
   const b=state.bcbFlag||{},chip=$('#bcbChip');
   if(chip){chip.classList.toggle('evt',!!b.active);chip.title=b.active?`BCB atuou desde ${b.since||'hoje'}`:'Registrar atuação do BCB';}
-  setConnection(state.updatedAt?'ok':'stale');
+  setConnection(state.quotesError?'stale':'ok');
   $('#footUpdated').textContent=state.updatedAt||'—';
 }
 function fireTouch(touch){
   const name=touch.level||'Nível',price=parseFloat(touch.price),value=parseFloat(touch.value);
-  const message=`Preço estimado ${number(price,1)} · nível ${number(value,1)}. Confirme o gatilho e o contexto no proprio CHARRAL antes de agir.`;
+  const message=`Preço estimado ${number(price,1)} · nível ${number(value,1)}. Confirme o gatilho no Profit Pro.`;
   pushAlert('touch','Toque — '+name,message);toast('warn','Toque em nível',message);beep([880,1320]);speak(`Toque em ${name}. Preço estimado ${integer(price)}.`);
-  $('#lastTouch').innerHTML=`Último toque: <b>${escapeHtml(name)}</b> (preço ${number(price,1)}, nível ${number(value,1)}) às ${escapeHtml(fmtTime(parseUtc(touch.ts)||nowMs()))} BRT. Confirme o gatilho e o contexto no proprio CHARRAL antes de agir.`;
+  $('#lastTouch').innerHTML=`Último toque: <b>${escapeHtml(name)}</b> (preço ${number(price,1)}, nível ${number(value,1)}) às ${escapeHtml(fmtTime(parseUtc(touch.ts)||nowMs()))} BRT. Confirme o gatilho no Profit Pro.`;
   const key=touch.level,aliases={maxima:'max',abertura:'abe',precoJusto:'pj',minima:'min'};
   const row=$$('[data-level],[data-ext]').find(el=>el.dataset.level===(aliases[key]||key)||el.dataset.ext===key);
   if(row){row.classList.remove('touched');void row.offsetWidth;row.classList.add('touched');}
@@ -454,6 +551,14 @@ function buildCandles(history){
   const minutes=new Map();
   for(const p of history||[]){
     const epoch=parseFloat(p.epoch),value=parseFloat(p.price);if(!Number.isFinite(epoch)||!Number.isFinite(value))continue;
+    let time=String(p.time||''),parts=time.split(':'),hour=Number(parts[0]),minute=Number(parts[1]);
+    if(!Number.isFinite(hour)||!Number.isFinite(minute)){
+      const local=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(epoch*1000)).split(':');
+      hour=Number(local[0]);minute=Number(local[1]);
+    }
+    // Remove after-hours repeats (the last quote can remain frozen for hours).
+    // The plotted series is estimated WDO from BRL=X + basis, only in B3 session.
+    if(hour<9||hour>18||(hour===18&&minute>30))continue;
     const bucket=Math.floor(epoch/60)*60,c=minutes.get(bucket);
     if(!c)minutes.set(bucket,{t:bucket,o:value,h:value,l:value,c:value});
     else{c.h=Math.max(c.h,value);c.l=Math.min(c.l,value);c.c=value;}
@@ -463,9 +568,12 @@ function buildCandles(history){
 function aggregateCandles(tf){
   const source=S.candles;if(!source.length)return [];
   if(tf==='P'){
-    const now=nowMs()||Date.now(),day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
-    const rows=source.filter(c=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(c.t*1000))===day);
-    return rows;
+    const formatDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value*1000));
+    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(nowMs()||Date.now()));
+    const todayRows=source.filter(c=>formatDay(c.t)===today);
+    if(todayRows.length)return todayRows;
+    const lastDay=formatDay(source[source.length-1].t);
+    return source.filter(c=>formatDay(c.t)===lastDay);
   }
   const minutes=parseFloat(tf),map=new Map();
   for(const c of source){
@@ -502,7 +610,7 @@ function chartDraw(){
   const i0=Math.max(0,Math.floor(iAt(0))-1),i1=Math.min(n-1,Math.ceil(iAt(pw))+1);
   let mn=Infinity,mx=-Infinity;for(let i=i0;i<=i1;i++){mn=Math.min(mn,data[i].l);mx=Math.max(mx,data[i].h);}
   const state=S.state||{},levels=state.levels||{},ext=state.extremos?.levels||{},vtc=state.vtc?.levels||{};
-  const allValues=[levels.maxima,levels.abertura,levels.precoJusto,levels.minima,...Object.values(ext),...Object.values(vtc),state.price?.estimadoWdo].filter(v=>v!==null&&v!==undefined&&Number.isFinite(parseFloat(v)));
+  const allValues=[levels.maxima,levels.abertura,levels.precoJusto,levels.minima,state.extremos?.maximaAnterior,state.extremos?.minimaAnterior,...Object.values(ext),...Object.values(vtc),state.price?.estimadoWdo].filter(v=>v!==null&&v!==undefined&&Number.isFinite(parseFloat(v)));
   allValues.forEach(v=>{mn=Math.min(mn,parseFloat(v));mx=Math.max(mx,parseFloat(v));});
   const padY=Math.max(3,(mx-mn)*.12);mn-=padY;mx+=padY;
   const yFor=p=>TOP+(mx-p)/(mx-mn)*ph,steps=[1,2,2.5,5,10,20,25,50,100],step=steps.find(s=>s>=(mx-mn)/5)||100;
@@ -519,7 +627,8 @@ function chartDraw(){
     if(v===null||v===undefined||!Number.isFinite(parseFloat(v))||parseFloat(v)<mn||parseFloat(v)>mx)return;
     const y=yFor(parseFloat(v));ctx.strokeStyle=color;ctx.globalAlpha=.78;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(pw,y);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;tags.push({y,color,label});
   };
-  line(levels.maxima,'#FFB020','MÁX');line(levels.abertura,'#4DA3FF','ABE');line(levels.precoJusto,'#A78BFA','P.JUSTO');line(levels.minima,'#2DD4BF','MÍN');
+  line(levels.maxima,'#FFB020','MAX DOL');line(levels.abertura,'#4DA3FF','ABE DOL');line(levels.precoJusto,'#A78BFA','P.JUSTO');line(levels.minima,'#2DD4BF','MIN DOL');
+  line(state.extremos?.maximaAnterior,'#F59E0B','WDO MAX D-1',[3,5]);line(state.extremos?.minimaAnterior,'#60A5FA','WDO MIN D-1',[3,5]);
   EXT_DEFS.forEach(([id,key,label,color])=>line(ext[key],color,label,[5,4]));
   line(vtc.vtcResAlta,'#F06BFF','VRA',[2,3]);line(vtc.vtcResBaixa,'#A78BFA','VRB',[2,3]);line(vtc.vtcSupBaixa,'#2DD4BF','VSB',[2,3]);line(vtc.vtcSupAlta,'#4DA3FF','VSA',[2,3]);
   const bw=Math.max(3,CH.cw*.62);
@@ -528,7 +637,7 @@ function chartDraw(){
     const yO=yFor(c.o),yC=yFor(c.c),top=Math.min(yO,yC),height=Math.max(1.5,Math.abs(yO-yC));
     ctx.fillStyle=c.c>=c.o?'rgba(58,223,124,.86)':'rgba(255,92,108,.86)';ctx.fillRect(x-bw/2,top,bw,height);
   }
-  const live=state.price?.confiavel===false?NaN:parseFloat(state.price?.estimadoWdo);
+  const live=parseFloat(state.price?.estimadoWdo);
   if(Number.isFinite(live)){const y=yFor(live);ctx.strokeStyle='#22D3EE';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(pw,y);ctx.stroke();ctx.setLineDash([]);tags.push({y,color:'#22D3EE',label:integer(live)});}
   tags.sort((a,b)=>a.y-b.y);for(let i=1;i<tags.length;i++)if(tags[i].y-tags[i-1].y<14)tags[i].y=tags[i-1].y+14;
   tags.forEach(t=>{const y=clamp(t.y,TOP+7,CH.h-BOT-7),w=AX-8;ctx.fillStyle=t.color;if(ctx.roundRect){ctx.beginPath();ctx.roundRect(pw+3,y-7,w,14,3);ctx.fill();}else ctx.fillRect(pw+3,y-7,w,14);ctx.fillStyle='#07131A';ctx.textAlign='center';ctx.font='9px "IBM Plex Mono",monospace';ctx.fillText(t.label,pw+3+w/2,y+.5);});
@@ -574,16 +683,13 @@ function initChart(){
   });
   chartResize();
 }
-function updateChart(state){
- S.candles=buildCandles(state.priceHistory||[]);
- chartSchedule();
-}
+function updateChart(state){S.candles=buildCandles(state.priceHistory||[]);chartSchedule();}
 function renderState(state,initial=false){
   S.state=state;
   const parsed=parseServerTime(state.nowBrt);if(parsed!==null){S.serverMs=parsed;S.serverPerf=performance.now();}
   renderClock();renderHeader(state);renderBias(state.bias,state.agenda);renderPar(state.bias);
   renderPanorama(state);renderPrice(state);renderLevels(state);renderExtremosVtc(state);
-  renderParams(state.params);renderSummary(state.preOpen);renderAgenda(state);renderTicker(state);
+  renderParams(state.params,state);renderSummary(state.preOpen);renderAgenda(state);renderTicker(state);
   renderTouches(state.touches,initial);checkLevels(state);updateChart(state);
   $('#footUpdated').textContent=state.updatedAt||'—';
   if(state.price?.confiavel===false)setConnection('stale');
@@ -592,7 +698,7 @@ async function pollState(initial=false){
   if(S.pollBusy)return;S.pollBusy=true;
   try{
     const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error(`HTTP ${response.status}`);
-    const state=await response.json();renderState(state,initial);setConnection(state.updatedAt?'ok':'stale');
+    const state=await response.json();renderState(state,initial);setConnection(state.quotesError?'stale':'ok');
   }catch(error){setConnection('error');if(initial)toast('danger','Sem conexão','Não foi possível carregar /api/state.');}
   finally{S.pollBusy=false;}
 }
@@ -717,6 +823,7 @@ function setupInteractions(){
     utterance.onend=utterance.onerror=()=>{S.speaking=false;this.querySelector('use').setAttribute('href','#i-play');this.querySelector('span').textContent='Ouvir resumo';};speechSynthesis.speak(utterance);
   });
   $('#btnCopiarResumo').addEventListener('click',()=>copyText($('#resumoText').textContent,'Resumo pronto para colar.'));
+  $('#btnCopyParams').addEventListener('click',()=>copyText(buildParamsClipboard(),'Par\u00e2metros di\u00e1rios copiados.'));
   document.addEventListener('click',e=>{
     const copy=e.target.closest('[data-copy]');if(copy&&!copy.disabled){copyText(copy.dataset.copy,'Valor copiado.');return;}
     const alert=e.target.closest('[data-alert]');if(alert){toggleLevelAlert(alert);return;}
@@ -744,7 +851,7 @@ function renderTicker(state){
   const sig=state.bias?.signals||[],defs=[['WDO','est'],['DXY','dxy'],['EUR/USD','eur'],['USD/JPY','jpy'],['USD/MXN','mxn'],['BRENT','brent'],['VIX','vix'],['ES','es'],['NQ','nq'],['SELIC','selic'],['CDI','cdi'],['PTAX','ptax']];
   const signalMap={dxy:'DXY',eur:'EUR/USD',jpy:'USD/JPY',mxn:'USD/MXN',brent:'Brent',vix:'VIX',es:'S&P Futuro',nq:'Nasdaq Futuro'};
   const value=id=>{
-    if(id==='est')return state.price?.confiavel!==false&&Number.isFinite(parseFloat(state.price?.estimadoWdo))?integer(state.price.estimadoWdo):'—';
+    if(id==='est')return Number.isFinite(parseFloat(state.price?.estimadoWdo))?integer(state.price.estimadoWdo):'—';
     if(id==='ptax')return Number.isFinite(parseFloat(state.vtc?.ptax))?number(parseFloat(state.vtc.ptax)/1000,4):'aguardando';
     const s=findSignal(sig,signalMap[id]||id);if(s)return s.stale?'—':s.kind==='bp'?signed(s.change,0,' bp'):signed(s.change,2);
     const jb=state.agenda?.jurosBrasil;if(id==='selic')return jb?.ok?number(jb.selicMeta,2)+'%':'—';if(id==='cdi')return jb?.ok?number(jb.cdiAnual,2)+'%':'—';return '—';
