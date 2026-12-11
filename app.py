@@ -2907,7 +2907,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
-        elif path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js", "/charral-central-operacoes.js"):
+        elif path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js", "/charral-central-operacoes.js", "/TRADINGVIEW-NOTICE.txt"):
             name = path.lstrip("/")
             file_path = STATIC_DIR / name
             if file_path.exists():
@@ -2917,6 +2917,7 @@ class Handler(BaseHTTPRequestHandler):
                     "Content-Type",
                     "application/manifest+json" if name.endswith(".json")
                     else "application/javascript" if name.endswith(".js")
+                    else "text/plain; charset=utf-8" if name.endswith(".txt")
                     else "image/svg+xml",
                 )
                 self.send_header("Cache-Control", "no-store")

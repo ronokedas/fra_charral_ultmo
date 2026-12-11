@@ -205,3 +205,18 @@ Próximo passo: validar exchangerate.dev durante o pregão em janela alinhada co
 - VPS: `charral-app` healthy; `https://charral.4dtech.com.br/health` HTTP 200; `/api/state` HTTP 200; `/api/config` sem autenticacao HTTP 401. Playwright headless publico em 1920x1080, 1366x768 e 390x844: card cambial, cinco parametros, campos manuais protegidos presentes, sem overflow e sem erros de console.
 - Dados VPS preservados: backup antes do deploy; PRAGMA integrity_check=ok depois. Contagens antes: score_log 1205, touches 64, price_log 8793; depois: score_log 1207 (dois registros novos do score ao vivo), touches 64, price_log 8793. Volume `charral-data` persistente. Compose `compose.prod.yaml` untracked preexistente foi preservado.
 - Producao nao recebeu parametros manuais nem dados de teste. Estado VPS: DOLAnterior null e levels null, porque Mesa segue stale e B3 instantanea nao prova o ultimo negocio. Bloqueio correto; usuario pode informar DOL e demais parametros em Configuracoes protegidas para calcular niveis provisorios.
+
+
+## Grafico TradingView Lightweight Charts - 11/12/2026
+
+- Escolha aprovada pelo usuario: TradingView Lightweight Charts. Implementacao local no CHARRAL usando o bundle standalone oficial v5.4.0, hospedado no proprio sistema (sem CDN em runtime).
+- Backup antes da edicao: `artifacts/backups/lightweight-charts-20261211_061636/` com `static/index.html`, `static/charral-central-operacoes.js`, bundle anterior v4.2.3 e bundle novo v5.4.0/NOTICE. Hashes dos tres arquivos originais registrados no log de execucao.
+- Substituido canvas customizado pelo chart nativo Lightweight Charts; candles continuam derivados do mesmo `priceHistory` do backend (Yahoo BRL=X + basis, rotulados como WDO estimado; nao sao negocios executados do WDO). Nenhuma fonte de mercado ou formula foi alterada.
+- Timeframes mantidos: 1m, 5m, 15m, 1h, 3h e Pregao. Mantidos OHLC no crosshair e overlays de niveis MaxDol, Abertura, Preco Justo, MinDol, extremos D-1, extremos/VTC e linha WDO estimado, quando os dados existem.
+- Interacoes nativas: arrastar area do grafico para pan horizontal; scroll/roda e botoes +/- para zoom horizontal; arrastar eixo direito para escala vertical; duplo clique no eixo para reset; pinch em touch; botao Ajustar para fit content e auto-scale. Atualizacoes de dados preservam a janela visivel, inclusive quando o usuario esta no historico.
+- Local bundle v5.4.0 identificado no browser. `attributionLogo:true`, link de credito TradingView na nota da fonte e `/TRADINGVIEW-NOTICE.txt` servido com HTTP 200.
+- QA Playwright: `artifacts/homologacao/lightweight-charts-qa.js` e `lightweight-charts-interactions-qa.js`; 1920x1080, 1366x768, 768x1024 e 390x844 sem overflow horizontal; 0 console/page errors e 0 respostas HTTP >=400. Versao reportada pelo runtime: 5.4.0; 7 canvases criados no chart.
+- Interacoes verificadas por range real da API: zoom 490 -> 392 barras; pan horizontal alterou logical range; arraste do eixo direito alterou price range 5737.5-5803.1 para 5734.30-5814.60; wheel alterou logical range. Timeframe 1m -> 5m -> 1m PASS.
+- Sintaxe: `python -m py_compile app.py`, `node --check static/charral-central-operacoes.js`, `node --check static/lightweight-charts.js`, `git diff --check` PASS. Docker local rebuild healthy; `/health` HTTP 200 `{"ok":true}`; JS e bundle HTTP 200.
+- Capturas Playwright: `artifacts/homologacao/lightweight-charts-1920.png`, `lightweight-charts-1366.png`, `lightweight-charts-768.png`, `lightweight-charts-390.png`.
+- Escopo: local concluido e homologado. Nao houve commit, push ou deploy VPS nesta etapa; VPS continua na versao anterior ate autorizacao de publicacao.
