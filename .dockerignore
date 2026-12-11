@@ -1,0 +1,14 @@
+.git
+.env
+__pycache__/
+*.pyc
+data/
+*.db
+*.sqlite*
+*.bak*
+*.backup*
+static/*.bak*
+tmp-*/
+central-v2-*
+IMPLEMENTACAO-CENTRAL-OPERACOES-PLANO.md
+artifacts/

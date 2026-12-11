@@ -472,17 +472,39 @@ def _biquote_candle(symbol, day, start_time, interval_minutes=5):
 
 
 def buscar_comercial_fechamento(dia_referencia):
-    """USD/BRL spot M5 ending at 17:00 BRT from Biquote Broker 1."""
+    """USD/BRL spot M5 16:55–17:00 BRT; validate the exact Yahoo candle."""
     try:
         bar, inicio, fim = _biquote_candle("USDBRL", dia_referencia, dtime(16, 55), 5)
-        if bar:
-            close = float(bar["close"])
-            fonte = (f"Biquote USDBRL (Broker 1) M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
-                     f"close={close:.5f}; ticks={int(bar.get('tickVolume', 0))}")
-            return close * 1000.0, fonte
-        print(f"[spot] Biquote missing closed USDBRL 16:55-17:00 candle for {dia_referencia}", flush=True)
+        if not bar:
+            print(f"[spot] Biquote missing closed USDBRL 16:55-17:00 candle for {dia_referencia}", flush=True)
+            return None, None
+        close = float(bar["close"])
+        yahoo = _yahoo_chart(
+            "BRL=X", inicio, fim + timedelta(minutes=5), "5m"
+        )
+        yahoo_close = next(
+            (float(value) for ts, value in yahoo if ts == inicio), None
+        )
+        if yahoo_close is None or yahoo_close <= 0:
+            print("[spot] Yahoo BRL=X exact 16:55 candle unavailable; not freezing USDComercial", flush=True)
+            return None, None
+        diferenca_pontos = abs(close - yahoo_close) * 1000.0
+        if diferenca_pontos > 5.0:
+            print(
+                f"[spot] source divergence at exact 16:55 candle: "
+                f"Biquote={close:.5f}, Yahoo={yahoo_close:.5f}, "
+                f"diff={diferenca_pontos:.2f} pts; value not frozen",
+                flush=True,
+            )
+            return None, None
+        fonte = (
+            f"Biquote USDBRL (Broker 1) M5 {inicio:%H:%M}-{fim:%H:%M} BRT "
+            f"close={close:.5f}; Yahoo BRL=X same candle={yahoo_close:.5f} "
+            f"(diff={diferenca_pontos:.2f} pts); ticks={int(bar.get('tickVolume', 0))}"
+        )
+        return close * 1000.0, fonte
     except Exception as e:
-        print(f"[spot] Biquote unavailable: {e}", flush=True)
+        print(f"[spot] Biquote/Yahoo validation unavailable: {e}", flush=True)
     return None, None
 
 
@@ -554,9 +576,9 @@ def buscar_dolar_futuro(dia_referencia):
     `ultimo` é o fechamento do dólar cheio. Só aceita se o último
     negócio for do dia de referência, após 17h BRT (fim do pregão
     regular; DOL negocia até 18:30) — senão é preço velho/parcial.
-    Fallback: brapi, `close` do WDO vigente (mini; em 07/12 deu
-    5710,5 contra 5713 do cheio — resíduo típico de poucos pontos).
-    brapi sem token só libera WDO; DOL exige chave.
+    Não usa WDO como fallback: o mini é outro contrato e pode divergir
+    materialmente do DOL cheio. Sem fechamento verificável do DOL,
+    retorna None e mantém os níveis bloqueados.
     """
     simbolo_dol = _simbolo_dol_vigente(dia_referencia)
     try:
@@ -582,31 +604,11 @@ def buscar_dolar_futuro(dia_referencia):
                   f"não é fechamento de {dia_referencia}", flush=True)
     except Exception as e:
         print(f"[dol] erro Mesa: {e}", flush=True)
-    simbolo = _simbolo_wdo_vigente(dia_referencia)
-    try:
-        r = requests.get(
-            "https://brapi.dev/api/v2/futures/historical",
-            params={
-                "symbol": simbolo,
-                "startDate": (dia_referencia - timedelta(days=10)).isoformat(),
-                "endDate": dia_referencia.isoformat(),
-            },
-            timeout=20, headers=HEADERS,
-        )
-        r.raise_for_status()
-        historico = ((r.json().get("future") or {}).get("history")) or []
-        for item in historico:
-            item_data = datetime.fromtimestamp(item["date"], UTC).date()
-            if item_data == dia_referencia and item.get("close"):
-                valor = int(round(float(item["close"])))
-                fonte = (f"brapi {simbolo} · fechamento mini "
-                         f"{dia_referencia:%d/%m} (fallback, conferir)")
-                print(f"[dol] {valor} ({fonte})", flush=True)
-                return valor, fonte
-        print(f"[dol] fechamento {simbolo} de {dia_referencia} não encontrado",
-              flush=True)
-    except Exception as e:
-        print(f"[dol] erro brapi: {e}", flush=True)
+    print(
+        f"[dol] fechamento DOL cheio {simbolo_dol} de {dia_referencia} "
+        "indisponível; WDO mini não será usado como substituto",
+        flush=True,
+    )
     return None, None
 
 
@@ -791,6 +793,8 @@ def buscar_dxy_proxy():
 
 
 PARAMS_FILE = DATA_DIR / "params_frozen.json"
+_DOL_TENTATIVA = [0.0]
+_EXTREMOS_TENTATIVA = [0.0]
 
 
 def operacao_alvo(agora):
@@ -819,19 +823,20 @@ def coletar_base(dia_operacao):
     spot, fonte_spot = buscar_comercial_fechamento(dia_referencia)
     if spot is not None:
         comercial, fonte_com = spot, fonte_spot
-    elif ptax is not None:
-        hora_ptax = ptax_quote.get("dataHora") or "time unavailable"
-        comercial = ptax
-        fonte_com = f"BCB PTAX sell fallback ({hora_ptax}); official reference, not 17:00 spot close"
     else:
-        comercial, fonte_com = None, "unavailable: Biquote and BCB PTAX failed"
+        # PTAX permanece como referência separada; não substitui o spot
+        # comercial do intervalo exato 16:55–17:00 BRT.
+        comercial = None
+        fonte_com = "unavailable: exact 16:55-17:00 USD/BRL spot candle not available"
 
     dias_di = calcular_dias_di(dia_operacao)
     checks = []
     if spot is not None and ptax is not None:
         diff_ptax = abs(spot - ptax)
-        checks.append(f"USD/BRL Biquote vs PTAX BCB: diferenca {diff_ptax:.2f} pontos "
-                      f"({'convergentes' if diff_ptax <= 5 else 'DIVERGENCIA - conferir'})")
+        checks.append(
+            f"USD/BRL spot 17h vs PTAX BCB de referência: delta {diff_ptax:.2f} pts; "
+            "horários distintos, não é validação de divergência"
+        )
     if dol is not None and comercial is not None:
         diff = dol - comercial
         if taxa is not None and dias_di > 0:
@@ -845,8 +850,6 @@ def coletar_base(dia_operacao):
                 checks.append(f"Anti-inversao OK: DOL {diff:+.1f} pts vs spot (carry teorico {carry:+d})")
         elif diff < 0:
             checks.append("ALERTA: DOL abaixo do spot; conferir inversao")
-    if spot is not None and ptax is not None and abs(spot - ptax) >= 10:
-        checks.append(f"Spot vs PTAX: {abs(spot - ptax):.2f} points (separate PTAX reference)")
 
     extremos = buscar_extremos_mini(dia_referencia)
     return {
@@ -932,19 +935,35 @@ def atualizar_params_agendados():
 
     base = store.get("base") or {}
     fontes_base = base.get("sources") or {}
-    taxa_fonte_antiga = "SGS 4389" not in (fontes_base.get("TaxaDI") or "")
-    usd_fonte_antiga = any(
-        nome in (fontes_base.get("USDComercial") or "")
-        for nome in ("AwesomeAPI", "Yahoo BRL=X")
+    valores_base_iniciais = base.get("values") or {}
+    taxa_fonte_antiga = (
+        valores_base_iniciais.get("TaxaDI") is not None
+        and "SGS 4389" not in (fontes_base.get("TaxaDI") or "")
+    )
+    dol_source = fontes_base.get("DOLAnterior") or ""
+    dol_fonte_antiga = (
+        valores_base_iniciais.get("DOLAnterior") is not None
+        and not (dol_source.startswith("Mesa do Dólar DOL")
+                 and "fechamento" in dol_source.lower())
+    )
+    usd_source = fontes_base.get("USDComercial") or ""
+    usd_fonte_antiga = (
+        valores_base_iniciais.get("USDComercial") is not None
+        and not (
+            usd_source.startswith("Biquote USDBRL (Broker 1) M5 16:55-17:00 BRT")
+            and "Yahoo BRL=X same candle" in usd_source
+        )
     )
     if (base.get("operacao") == alvo.isoformat()
-            and (taxa_fonte_antiga or usd_fonte_antiga)):
+            and (taxa_fonte_antiga or dol_fonte_antiga or usd_fonte_antiga)):
         print("[params] migrating frozen base to validated BCB/Biquote sources", flush=True)
         store["base"] = coletar_base(alvo)
         base = store["base"]
+        _DOL_TENTATIVA[0] = time.time()
         changed = True
     if base.get("operacao") != alvo.isoformat():
         store["base"] = coletar_base(alvo)
+        _DOL_TENTATIVA[0] = time.time()
         old_dxy = store.get("dxy") or {}
         if old_dxy.get("operacao") != alvo.isoformat():
             if old_dxy.get("value") is not None:
@@ -952,6 +971,31 @@ def atualizar_params_agendados():
                 store["dxyAnterior"] = old_dxy
             store["dxy"] = {}
         changed = True
+
+    # DOL cheio pode atrasar na fonte pública após o fechamento. A base
+    # continua congelada, mas o campo ausente é reconsultado a cada 5 min.
+    base_atual = store.get("base") or {}
+    valores_base = base_atual.get("values") or {}
+    if (base_atual.get("operacao") == alvo.isoformat()
+            and valores_base.get("DOLAnterior") is None
+            and time.time() - _DOL_TENTATIVA[0] >= 300):
+        _DOL_TENTATIVA[0] = time.time()
+        referencia_iso = base_atual.get("referencia") or ""
+        try:
+            dia_ref_dol = datetime.fromisoformat(referencia_iso).date()
+        except Exception:
+            dia_ref_dol = ultimo_dia_util(alvo)
+        dol, fonte_dol = buscar_dolar_futuro(dia_ref_dol)
+        if dol is not None:
+            valores_base["DOLAnterior"] = dol
+            base_atual["values"] = valores_base
+            fontes = base_atual.get("sources") or {}
+            fontes["DOLAnterior"] = fonte_dol
+            base_atual["sources"] = fontes
+            base_atual["dolAtualizadoEm"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
+            store["base"] = base_atual
+            changed = True
+            print(f"[params] DOLAnterior preenchido por fechamento DOL cheio: {dol}", flush=True)
 
     # Sem DXY anterior guardado (primeira subida): busca o 08:55 do
     # último pregão uma única vez, só como referência na tela.
@@ -1021,7 +1065,7 @@ def atualizar_params_agendados():
 
 
 # ============================================================
-# NÍVEIS DO INDICADOR (Charral Frajola — Profit Pro)
+# NIVEIS DO INDICADOR CHARRAL FRAJOLA
 # Fórmulas replicadas exatamente do arquivo do indicador:
 #   AberturaParidade = DOLAnterior * (1 + DXY0855/100)
 #   TaxaOver = ((TaxaDI+1)^(1/DiasUteisAno) - 1) * DiasDI
@@ -1132,13 +1176,26 @@ def fetch_mesa_futuro():
         dados = r.json()["dados"]
         mn = dados["mais_negociado"]
         venc = (dados.get("vencimentos") or [{}])[0]
+        ultimo = venc.get("ultimo_negocio_em")
+        idade_segundos = None
+        stale = True
+        if ultimo:
+            dt_ultimo = datetime.fromisoformat(
+                ultimo.replace("Z", "+00:00")
+            ).astimezone(BRT)
+            agora_brt = datetime.now(BRT)
+            idade_segundos = max(0, int((agora_brt - dt_ultimo).total_seconds()))
+            stale = dt_ultimo.date() != agora_brt.date() or idade_segundos > 25 * 60
         return {
             "simbolo": mn.get("simbolo"),
             "preco": round(float(mn["preco"]) * 1000) if mn.get("preco") else None,
-            "ultimoNegocioEm": venc.get("ultimo_negocio_em"),
+            "ultimoNegocioEm": ultimo,
             "minimo": round(float(venc["minimo"]) * 1000, 1) if venc.get("minimo") else None,
             "maximo": round(float(venc["maximo"]) * 1000, 1) if venc.get("maximo") else None,
             "consultadoEm": mn.get("consultado_em"),
+            "idadeSegundos": idade_segundos,
+            "stale": stale,
+            "staleReason": "último negócio fora do pregão atual ou com mais de 25 min" if stale else None,
             "atraso": "B3 público · 15 min de atraso",
         }
     except Exception as e:
@@ -1210,17 +1267,26 @@ def price_loop():
             # fresco, o estimado não pode estar longe dele. Se estiver,
             # o basis/spot está errado e alerta de toque vira ruído —
             # suspende WhatsApp de toque/aproximação até recalibrar.
-            confiavel = True
+            confiavel = bool(
+                estimado is not None and spot is not None and levels is not None
+                and mesa is not None and not mesa.get("stale", True)
+            )
             divergencia_mesa = None
-            if estimado and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
+            if confiavel and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
                 try:
-                    mesa_ts = datetime.fromisoformat(
-                        mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
-                    if time.time() - mesa_ts <= 25 * 60:
+                    mesa_dt = datetime.fromisoformat(
+                        mesa["ultimoNegocioEm"].replace("Z", "+00:00")
+                    ).astimezone(BRT)
+                    mesa_age = (datetime.now(BRT) - mesa_dt).total_seconds()
+                    if mesa_dt.date() != datetime.now(BRT).date() or mesa_age > 25 * 60:
+                        confiavel = False
+                    else:
                         divergencia_mesa = round(estimado - mesa["preco"], 1)
                         confiavel = abs(divergencia_mesa) <= 15
                 except Exception:
-                    pass
+                    confiavel = False
+            else:
+                confiavel = False
             with LOCK:
                 bias_now = STATE.get("bias")
                 agenda_now = STATE.get("agenda")
@@ -1238,17 +1304,17 @@ def price_loop():
                     "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
                 }
             extremos = compute_extremos(params)
-            vtc = update_vtc(estimado)
+            vtc = update_vtc(estimado if confiavel else None)
             items = all_levels(levels, extremos, vtc)
             with LOCK:
                 STATE["extremos"] = extremos
                 STATE["vtc"] = vtc
                 STATE["levelsAll"] = items
-            if estimado and levels:
+            if estimado and levels and confiavel:
                 backfill_price_history(levels.get("basis") or 0)
                 log_price(estimado, round(spot["bid"] * 1000, 1) if spot else None)
             evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
-            update_touch_outcomes(estimado)
+            update_touch_outcomes(estimado if confiavel else None)
             maybe_preopen(params, levels, bias_now, agenda_now)
         except Exception as e:
             print(f"[price] {e}", flush=True)
@@ -1439,6 +1505,41 @@ def fetch_ptax_abertura(dia):
     return None
 
 
+_PTAX_PARTIALS_CACHE = {"date": None, "fetched": 0.0, "items": []}
+
+
+def fetch_ptax_partials(dia):
+    """Retorna somente boletins publicados oficialmente pelo BCB para o dia."""
+    cached = _PTAX_PARTIALS_CACHE
+    if cached["date"] == dia.isoformat() and time.time() - cached["fetched"] < 300:
+        return list(cached["items"])
+    try:
+        url = (
+            "https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/"
+            "CotacaoMoedaDia(moeda=@moeda,dataCotacao=@dataCotacao)"
+            f"?@moeda='USD'&@dataCotacao='{dia.strftime('%m-%d-%Y')}'&$format=json"
+        )
+        response = requests.get(url, timeout=15, headers=HEADERS)
+        response.raise_for_status()
+        rows = response.json().get("value") or []
+        items = []
+        for row in rows:
+            try:
+                items.append({
+                    "tipo": str(row.get("tipoBoletim") or "PTAX"),
+                    "hora": str(row.get("dataHoraCotacao") or ""),
+                    "venda": round(float(row["cotacaoVenda"]) * 1000, 1),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        items.sort(key=lambda item: item["hora"])
+        cached.update({"date": dia.isoformat(), "fetched": time.time(), "items": items})
+        return list(items)
+    except Exception as e:
+        print(f"[ptax-parciais] {e}", flush=True)
+        return list(cached["items"]) if cached["date"] == dia.isoformat() else []
+
+
 def compute_vtc_levels(ptax, frp0, config):
     stress = float(config.get("vtcStress") or 10)
     delta_baixa = float(config.get("vtcDeltaBaixa") or 0.0045)
@@ -1457,11 +1558,7 @@ def compute_vtc_levels(ptax, frp0, config):
 
 
 def update_vtc(price_estimated):
-    """Fecha o VTC do dia a partir das 10:15 BRT e congela.
-
-    PTAX oficial do BCB; FRP0 manual (config) ou estimado como
-    preço WDO estimado − PTAX na foto das 10:15.
-    """
+    """Build VTC from local official BCB PTAX and a trusted local price."""
     now = datetime.now(BRT)
     today = now.date()
     store = {}
@@ -1469,46 +1566,85 @@ def update_vtc(price_estimated):
         store = json.loads(VTC_FILE.read_text(encoding="utf-8"))
     except Exception:
         store = {}
-    if store.get("date") == today.isoformat() and store.get("levels"):
-        config = load_config()
-        manual = config.get("vtcFrp0Manual")
-        if manual not in (None, "") and store.get("frp0Fonte") != "manual":
-            frp0 = float(manual)
-            computed = compute_vtc_levels(store["ptax"], frp0, config)
-            store.update({
-                "frp0": round(frp0, 1), "frp0Fonte": "manual",
-                "base": computed["base"], "levels": computed["levels"],
-            })
-            VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
-        return {**store, "status": "fechado"}
+
     if not dia_util_b3(today):
         return {"status": "sem-pregao"}
     if now.time() < dtime(10, 15):
         return {"status": "aguardando", "fechaEm": "10:15 BRT"}
+
+    config = load_config()
+    manual = config.get("vtcFrp0Manual")
+    stored_is_public = (
+        store.get("fonteVtc") == "public-api"
+        or str(store.get("frp0Fonte") or "").startswith("API p")
+    )
+
+    if (
+        store.get("date") == today.isoformat()
+        and store.get("levels")
+        and not stored_is_public
+    ):
+        estimado_guardado = store.get("frp0Estimado")
+        if manual not in (None, ""):
+            frp0, fonte = float(manual), "manual"
+        elif estimado_guardado is not None:
+            frp0, fonte = float(estimado_guardado), "estimado"
+        elif store.get("frp0Fonte") == "manual":
+            return {"status": "aguardando-preco", "ptax": store.get("ptax")}
+        elif store.get("frp0") is not None:
+            frp0, fonte = float(store["frp0"]), store.get("frp0Fonte", "estimado")
+        else:
+            return {"status": "aguardando-preco", "ptax": store.get("ptax")}
+
+        computed = compute_vtc_levels(store["ptax"], frp0, config)
+        store.update({
+            "frp0": round(frp0, 1),
+            "frp0Fonte": fonte,
+            "fonteVtc": "local",
+            "fonteVtcDescricao": "PTAX oficial BCB + estimativa local",
+            "base": computed["base"],
+            "levels": computed["levels"],
+            "ptaxParciais": fetch_ptax_partials(today),
+        })
+        try:
+            VTC_FILE.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            print(f"[vtc] {e}", flush=True)
+        return {**store, "status": "fechado"}
+
     ptax_info = fetch_ptax_abertura(today)
     if not ptax_info:
         return {"status": "aguardando-ptax"}
-    config = load_config()
-    manual = config.get("vtcFrp0Manual")
+
+    ptax = float(ptax_info["ptax"])
+    frp0_estimado = (
+        round(float(price_estimated) - ptax, 1)
+        if price_estimated is not None else None
+    )
     if manual not in (None, ""):
         frp0, fonte = float(manual), "manual"
-    elif price_estimated:
-        frp0, fonte = price_estimated - ptax_info["ptax"], "estimado"
+    elif frp0_estimado is not None:
+        frp0, fonte = frp0_estimado, "estimado"
     else:
-        return {"status": "aguardando-preco", "ptax": ptax_info["ptax"]}
-    computed = compute_vtc_levels(ptax_info["ptax"], frp0, config)
+        return {"status": "aguardando-preco", "ptax": ptax}
+
+    computed = compute_vtc_levels(ptax, frp0, config)
     store = {
         "date": today.isoformat(),
-        "ptax": ptax_info["ptax"],
+        "ptax": ptax,
         "ptaxHora": ptax_info["hora"],
         "frp0": round(frp0, 1),
+        "frp0Estimado": frp0_estimado,
         "frp0Fonte": fonte,
+        "fonteVtc": "local",
+        "fonteVtcDescricao": "PTAX oficial BCB + estimativa local",
         "base": computed["base"],
         "levels": computed["levels"],
+        "ptaxParciais": fetch_ptax_partials(today),
         "fechadoEm": now.strftime("%H:%M BRT"),
     }
     try:
-        VTC_FILE.write_text(json.dumps(store), encoding="utf-8")
+        VTC_FILE.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print(f"[vtc] {e}", flush=True)
     return {**store, "status": "fechado"}
@@ -1562,6 +1698,7 @@ DEFAULT_CONFIG = {
     "vtcDeltaBaixa": 0.0045,
     "vtcDeltaAlta": 0.005,
     "vtcFrp0Manual": None,
+    "levelAlerts": {"maxima": True, "abertura": True, "precoJusto": True, "minima": True},
 }
 LEVEL_NAMES = {
     "maxima": "Máxima (MaxDol)",
@@ -1595,6 +1732,18 @@ def save_config(config):
         )
     except Exception as e:
         print(f"[config] {e}", flush=True)
+
+
+def public_config(config):
+    """Mask WhatsApp endpoint, token and private destination in browser responses."""
+    safe = dict(config)
+    api_url = str(safe.pop("whatsappApiUrl", "") or "").strip() or WHATSAPP_API_URL
+    destination = str(safe.pop("whatsappDestination", "") or "").strip()
+    safe["whatsappApiUrl"] = ""
+    safe["whatsappApiConfigured"] = bool(api_url)
+    safe["whatsappDestination"] = ""
+    safe["whatsappDestinationConfigured"] = bool(destination)
+    return safe
 
 
 def _alert_sent_load():
@@ -1765,8 +1914,8 @@ _SERVER_TOUCH = {}
 
 
 def evaluate_level_alerts(price, levels, bias, items=None, confiavel=True):
-    """Toque/aproximação no servidor: WhatsApp + registro, mesmo com
-    o navegador fechado. A voz continua no navegador."""
+    """Toques são avaliados no servidor e registrados mesmo sem navegador.
+    Aproximação, áudio e voz são tratados pelo painel aberto."""
     if not price or not levels:
         return
     if not confiavel:
@@ -1793,6 +1942,18 @@ def evaluate_level_alerts(price, levels, bias, items=None, confiavel=True):
     for item in items:
         key, name, value = item["key"], item["name"], item["value"]
         if value is None:
+            continue
+        level_alert_key = {
+            "maxima": "maxima", "abertura": "abertura",
+            "precoJusto": "precoJusto", "minima": "minima",
+        }.get(key)
+        if level_alert_key and not (config.get("levelAlerts") or {}).get(level_alert_key, True):
+            st = _SERVER_TOUCH.setdefault(
+                key, {"armed": True, "approachArmed": True, "last": 0,
+                      "lastPrice": None, "initialized": True}
+            )
+            st["lastPrice"] = price
+            st["armed"] = False
             continue
         # Política anti-ruído: paridade e extremos sempre alertam;
         # VTC só com confluência de outro grupo a até 7 pontos.
@@ -1949,7 +2110,7 @@ TIER_A_KEYWORDS = [
     "fed ", "federal reserve", "treasury", "auction",
     "bcb", "central bank", "inflation expectations",
 ]
-CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+CALENDAR_URL = "https://biquote.io/api/calendar"
 
 
 # Viés esperado do evento para o DÓLAR (compra = dólar sobe).
@@ -2076,54 +2237,63 @@ def fetch_calendar():
     events = []
     verified = False
     try:
-        r = requests.get(CALENDAR_URL, timeout=20, headers=HEADERS)
+        agora = datetime.now(UTC)
+        params = {
+            "from": (agora - timedelta(days=1)).isoformat().replace("+00:00", "Z"),
+            "to": (agora + timedelta(days=7)).isoformat().replace("+00:00", "Z"),
+        }
+        r = requests.get(CALENDAR_URL, params=params, timeout=20, headers=HEADERS)
         r.raise_for_status()
         raw = r.json()
+        if not isinstance(raw, list):
+            raise ValueError("Biquote calendar returned a non-list payload")
         verified = True
         for ev in raw:
-            country = (ev.get("country") or "").upper()
+            country = (ev.get("currency") or ev.get("country") or "").upper()
             if country not in ("USD", "BRL"):
                 continue
-            impact = (ev.get("impact") or "").strip()
-            title = ev.get("title") or ""
-            # deduplica divulgações simultâneas (ex.: FOMC decisão/ata/projeções,
-            # CPI m/m e y/y no mesmo horário viram um alerta só)
+            impact = (ev.get("importance") or ev.get("impact") or "").strip().lower()
+            title = ev.get("name") or ev.get("title") or ""
+            if not title:
+                continue
             if any(s in title.lower() for s in (
                 "economic projections", "fomc statement", "y/y",
             )):
                 continue
-            is_tier_a = impact.lower() == "high" and any(
+            is_tier_a = impact == "high" and any(
                 k in title.lower() for k in TIER_A_KEYWORDS
             )
             relevante = any(k in title.lower() for k in TIER_A_KEYWORDS)
-            if impact.lower() not in ("high", "medium"):
+            if impact not in ("high", "medium"):
                 continue
-            if impact.lower() == "medium" and not relevante:
+            if impact == "medium" and not relevante:
                 continue
+            time_raw = ev.get("time") or ev.get("date")
             try:
-                dt = datetime.fromisoformat(
-                    (ev.get("date") or "").replace("Z", "+00:00")
-                )
-            except Exception:
+                dt = datetime.fromisoformat(str(time_raw).replace("Z", "+00:00"))
+            except (TypeError, ValueError):
                 continue
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=UTC)
+            time_mode = (ev.get("timeMode") or "exact").lower()
             events.append({
                 "title": title,
                 "country": country,
-                "impact": "ALTO" if impact.lower() == "high" else "MÉDIO",
-                "estrelas": 3 if is_tier_a else 2 if impact.lower() == "high" else 1,
+                "impact": "ALTO" if impact == "high" else "MÉDIO",
+                "estrelas": 3 if is_tier_a else 2 if impact == "high" else 1,
                 **vies_evento(title, country, ev.get("forecast"),
                               ev.get("actual")),
-                "tierA": bool(is_tier_a),
+                "tierA": bool(is_tier_a and time_mode == "exact"),
+                "timeMode": time_mode,
+                "source": ev.get("source") or "biquote",
                 "timeUtc": dt.astimezone(UTC).isoformat(),
                 "timeBrt": dt.astimezone(BRT).strftime("%d/%m %H:%M"),
-                "forecast": ev.get("forecast") or "—",
-                "previous": ev.get("previous") or "—",
-                "actual": ev.get("actual") or "Aguardando",
+                "forecast": ev.get("forecast") if ev.get("forecast") is not None else "—",
+                "previous": ev.get("previous") if ev.get("previous") is not None else "—",
+                "actual": ev.get("actual") if ev.get("actual") is not None else "Aguardando",
             })
     except Exception as e:
-        print(f"[calendar] erro: {e}", flush=True)
+        print(f"[calendar] erro Biquote: {e}", flush=True)
     events.sort(key=lambda e: e["timeUtc"])
     return events, verified
 
@@ -2170,7 +2340,7 @@ def parametros_historicos_novembro(dia):
     erros = []
     fontes = {}
 
-    # WDOZ26: ajuste (DOLAnterior) e extremos do pregão anterior.
+    # WDOZ26 fornece somente extremos do mini; nunca DOLAnterior.
     dol = maxima_ant = minima_ant = None
     try:
         r = requests.get(
@@ -2186,38 +2356,26 @@ def parametros_historicos_novembro(dia):
         historico = ((r.json().get("future") or {}).get("history")) or []
         for item in historico:
             item_data = datetime.fromtimestamp(item["date"], UTC).date()
-            if item_data == referencia and item.get("settlement"):
-                dol = round(float(item["settlement"]))
+            if item_data == referencia:
                 maxima_ant = float(item["high"]) if item.get("high") else None
                 minima_ant = float(item["low"]) if item.get("low") else None
-                fontes["DOLAnterior"] = "brapi WDOZ26 · preço de ajuste"
-                fontes["extremos"] = "brapi WDOZ26 · máxima/mínima"
+                fontes["extremos"] = "brapi WDOZ26 · máxima/mínima do mini"
                 break
     except Exception as e:
         erros.append(f"WDOZ26: {e}")
     if dol is None:
-        erros.append("DOLAnterior não encontrado")
+        fontes["DOLAnterior"] = "indisponível: histórico público gratuito do DOL cheio não validado; ajuste WDO não substitui DOL"
+        erros.append("DOLAnterior indisponível: WDO/ajuste não substitui fechamento do DOL cheio")
     if maxima_ant is None or minima_ant is None:
         erros.append("extremos do dia anterior não encontrados")
 
-    # USDComercial: fechamento diário BRL=X do pregão anterior.
-    # O timestamp diário do Yahoo cai às 21h BRT da véspera.
-    comercial = None
-    try:
-        serie = _yahoo_chart(
-            "BRL=X",
-            datetime.combine(referencia - timedelta(days=10), dtime(0), BRT),
-            datetime.combine(referencia + timedelta(days=2), dtime(0), BRT),
-            "1d",
-        )
-        for ts, close in serie:
-            if ts.date() + timedelta(days=1) == referencia:
-                comercial = round(close * 1000)
-                fontes["USDComercial"] = "Yahoo BRL=X · fechamento diário"
-    except Exception as e:
-        erros.append(f"BRL=X: {e}")
-    if comercial is None:
-        erros.append("USDComercial não encontrado")
+    # USDComercial: candle spot M5 exato 16:55–17:00 BRT,
+    # com cross-check Yahoo da mesma vela. PTAX/fechamento diário não substituem.
+    comercial, fonte_comercial = buscar_comercial_fechamento(referencia)
+    if comercial is not None:
+        fontes["USDComercial"] = fonte_comercial
+    else:
+        erros.append("USDComercial M5 16:55–17:00 não validado")
 
     # TaxaDI: CDI diário BCB SGS 12 até o pregão anterior.
     taxa = None
@@ -2259,16 +2417,11 @@ def parametros_historicos_novembro(dia):
             "5m",
         )
         limite = datetime.combine(operacao, dtime(8, 50), BRT)
-        disponiveis = [(ts, c) for ts, c in intraday if ts <= limite]
-        if anteriores and disponiveis:
-            ts_vela, close_vela = disponiveis[-1]
+        exatas = [(ts, c) for ts, c in intraday if ts == limite]
+        if anteriores and exatas:
+            ts_vela, close_vela = exatas[0]
             dxy = round((close_vela / anteriores[-1] - 1) * 100, 2)
-            fontes["DXY0855"] = (
-                "Yahoo DX-Y.NYB · vela 08:50–08:55 BRT"
-                if ts_vela == limite else
-                f"Yahoo DX-Y.NYB · último preço até 08:55 "
-                f"({ts_vela:%d/%m %H:%M} BRT, feriado EUA)"
-            )
+            fontes["DXY0855"] = "Yahoo DX-Y.NYB · vela exata 08:50–08:55 BRT"
     except Exception as e:
         erros.append(f"DXY: {e}")
     if dxy is None:
@@ -2311,7 +2464,7 @@ def parametros_historicos_novembro(dia):
     resultado = {
         "ok": not erros,
         "servico": "Charral - parametros historicos novembro/2026",
-        "contrato": "WDOZ26",
+        "contrato": "WDOZ26 (somente extremos; DOL cheio indisponível)",
         "diaOperacao": operacao.strftime("%d/%m/%Y"),
         "operacaoIso": operacao.isoformat(),
         "dia": operacao.day, "mes": operacao.month, "ano": operacao.year,
@@ -2337,13 +2490,15 @@ def agenda_state(events, verified, now_brt):
             item = dict(ev)
             item["minutesTo"] = round(minutes)
             upcoming.append(item)
+    # A suspensão termina cinco minutos após o evento. Eventos passados
+    # continuam na agenda por até 45 min, mas não mantêm o viés suspenso.
     next_tier_a = next(
-        (e for e in upcoming if e["tierA"] and e["minutesTo"] >= -30), None
+        (e for e in upcoming if e["tierA"] and e["minutesTo"] >= -5), None
     )
     alert = None
     if next_tier_a:
         m = next_tier_a["minutesTo"]
-        if -30 <= m < 0:
+        if -5 <= m < 0:
             alert = {"level": "pos", "event": next_tier_a,
                      "text": "Janela de volatilidade — viés suspenso"}
         elif m <= 5:
@@ -2543,7 +2698,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        from urllib.parse import urlparse
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
             index = STATIC_DIR / "index.html"
             if index.exists():
                 body = index.read_bytes()
@@ -2555,8 +2712,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
-        elif self.path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js"):
-            name = self.path.lstrip("/")
+        elif path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js", "/charral-central-operacoes.js"):
+            name = path.lstrip("/")
             file_path = STATIC_DIR / name
             if file_path.exists():
                 body = file_path.read_bytes()
@@ -2567,12 +2724,13 @@ class Handler(BaseHTTPRequestHandler):
                     else "application/javascript" if name.endswith(".js")
                     else "image/svg+xml",
                 )
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
             else:
                 self._json({"error": "not found"}, 404)
-        elif self.path == "/health":
+        elif path == "/health":
             self._json({"ok": True, "updatedAt": STATE["updatedAt"]})
         elif self.path.startswith("/api/backtest-novembro"):
             # Parâmetros históricos de novembro/2026 para o robô de
@@ -2588,7 +2746,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             resultado_bt = parametros_historicos_novembro(dia_bt)
             self._json(resultado_bt, 200 if resultado_bt.get("ok") else 502)
-        elif self.path in ("/api/parametros.json", "/api/parametros"):
+        elif path in ("/api/parametros.json", "/api/parametros"):
             # API pública e somente leitura para o .bat compartilhável:
             # só os parâmetros do indicador, sem viés, níveis, agenda,
             # configurações ou qualquer segredo. Sem chave nem sessão.
@@ -2647,14 +2805,12 @@ class Handler(BaseHTTPRequestHandler):
                     "parametros": vtc_params,
                 },
             })
-        elif self.path == "/api/config":
+        elif path == "/api/config":
             if not _require_admin(self):
                 return
             config = load_config()
-            if not config.get("whatsappApiUrl"):
-                config["whatsappApiUrl"] = WHATSAPP_API_URL
-            self._json({"ok": True, "config": config})
-        elif self.path == "/api/state":
+            self._json({"ok": True, "config": public_config(config)})
+        elif path == "/api/state":
             with LOCK:
                 snapshot = dict(STATE)
             snapshot["bcbFlag"] = BCB_FLAG
@@ -2676,7 +2832,16 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
         except Exception:
             payload = {}
-        if self.path == "/api/params/refresh":
+        if self.path == "/api/config/login":
+            if not ADMIN_PASSWORD:
+                self._json({"ok": False, "error": "Senha administrativa não configurada no servidor."}, 503)
+                return
+            password = str(payload.get("password") or "")
+            if not hmac.compare_digest(password, ADMIN_PASSWORD):
+                self._json({"ok": False, "error": "Senha incorreta."}, 401)
+                return
+            self._json({"ok": True, "user": ADMIN_USER})
+        elif self.path == "/api/params/refresh":
             # Parâmetros são fixos por regra: base às 20h de dia útil,
             # DXY0855 às 08:55. Sem atualização manual fora de hora.
             self._json({
@@ -2693,17 +2858,24 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "error": "A API precisa começar com https://"}, 400)
                     return
                 config["whatsappApiUrl"] = api_url
-            destination = str(payload.get("whatsappDestination", "")).strip()
-            if destination:
-                digits = "".join(ch for ch in destination if ch.isdigit())
-                if len(digits) < 10:
-                    self._json({"ok": False, "error": "Destino inválido: informe número com DDI/DDD ou ID do grupo."}, 400)
-                    return
+            if "whatsappDestination" in payload:
+                destination = str(payload.get("whatsappDestination") or "").strip()
+                if destination:
+                    digits = "".join(ch for ch in destination if ch.isdigit())
+                    if len(digits) < 10:
+                        self._json({"ok": False, "error": "Destino inválido: informe número com DDI/DDD ou ID do grupo."}, 400)
+                        return
                 config["whatsappDestination"] = destination
             for key in ("whatsappEnabled", "alertTouch", "alertApproach",
                         "alertNews", "alertPreOpen"):
                 if key in payload:
                     config[key] = bool(payload[key])
+            if isinstance(payload.get("levelAlerts"), dict):
+                current = dict(config.get("levelAlerts") or {})
+                for key in ("maxima", "abertura", "precoJusto", "minima"):
+                    if key in payload["levelAlerts"]:
+                        current[key] = bool(payload["levelAlerts"][key])
+                config["levelAlerts"] = current
             if "approachDistance" in payload:
                 try:
                     config["approachDistance"] = max(
@@ -2727,7 +2899,7 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
             save_config(config)
-            self._json({"ok": True, "config": config})
+            self._json({"ok": True, "config": public_config(config)})
         elif self.path == "/api/config/test-whatsapp":
             if not _require_admin(self):
                 return

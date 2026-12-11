@@ -1,1639 +1,911 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#050b14">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>CHARRAL — Central de Operações</title>
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon.svg">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>CHARRAL — Central de Operações · v2</title>
+<meta name="description" content="Central de operações WDO — viés internacional, níveis Frajola, extremos, VTC/PTAX, confluências e agenda.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B131C'/%3E%3Cline x1='16' y1='5' x2='16' y2='27' stroke='%233ADF7C' stroke-width='2.5'/%3E%3Crect x='10' y='11' width='12' height='10' rx='2' fill='%233ADF7C'/%3E%3C/svg%3E">
+<!--
+═══════════════════════════════════════════════════════════════════════════════
+ CHARRAL · CENTRAL DE OPERAÇÕES — DESIGN v2 (referência de implementação)
+═══════════════════════════════════════════════════════════════════════════════
+ Este arquivo é a REFERÊNCIA VISUAL E FUNCIONAL para a IA implementadora.
+ Reproduzir EXATAMENTE: tokens de cor, tipografia, grid, breakpoints, cards,
+ estados e interações. O prompt completo de implementação acompanha o arquivo.
+
+ MAPA RÁPIDO (buscar por "CARD:" e "BIND:" nos comentários do corpo):
+ · Header fixo + ticker marquee ............ relógio BRT, conexão, countdown 3★
+ · #biasCard  (5 col) ...................... gauge −100..+100, drivers, suspensão
+ · #precoCard (4 col) ...................... WDO estimado = spot + basis, mini-extremos
+ · #eventoCard(3 col) ...................... próximo evento 3★ + barra de tempo
+ · #grafico   (8 col) ...................... candles canvas: pan/zoom/pinça/crosshair
+ · #niveis    (4 col) ...................... Máx/Abertura/P.Justo/Mín + alertas + voz
+ · #extremos  (4 col) ...................... EXT D-1 SUP/INF 7/11/14,5 + confluências
+ · #vtc       (4 col) ...................... VTC 4 níveis + PTAX BCB (mesmo card)
+ · #par       (4 col) ...................... Europa × México, medidor do par
+ · #confluencias (5 col) ................... 5 grupos acordeão com pesos/contribuições
+ · #panorama  (4 col) ...................... câmbio global, juros EUA, sparks ES/NQ
+ · #jurosbr   (3 col) ...................... Selic/CDI/Focus
+ · #parametros(7 col) ...................... base 20h fixa: DOL/DXY0855/DI/USD/Dias
+ · #resumo    (5 col) ...................... pré-abertura: TTS + copiar WhatsApp
+ · #agendaCard(12 col) ..................... eventos 3★ com estado aguardando→divulgado
+ · #configuracoes (12 col) ................. gate login + WhatsApp + parâmetros alerta
+
+ BREAKPOINTS: ≥1200 sidebar fixa + grid 12 col · 768–1199 grid 6 col + nav inferior
+              <768 coluna única + nav inferior · FHD 1920 sem scroll horizontal.
+
+ Os valores visiveis sao preenchidos exclusivamente pelo backend; sem fallback de demonstracao.
+ Todos os blocos vinculam dados reais do backend e indicam indisponibilidade quando a fonte nao confirma o valor.
+ Regra de distância até o nível: preço ABAIXO do nível → ceil(nível−preço);
+ preço ACIMA → floor(preço−nível). Basis = DOLAnterior − USDComercial.
+═══════════════════════════════════════════════════════════════════════════════
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root{
-    --bg:#050b14; --panel:#0a1420; --panel2:#0d1a2a; --border:#1b2c42;
-    --gold:#f5b921; --gold2:#ffcf4d; --text:#f2f6fb; --muted:#93a7bd;
-    --green:#22c55e; --green-bg:#06351c; --red:#ef4444; --red-bg:#3d0d12;
-    --amber:#f59e0b; --amber-bg:#3a2a05;
-  }
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
-    font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
-  .layout{display:flex;min-height:100vh}
-  aside{display:none;width:210px;flex:0 0 210px;border-right:1px solid var(--border);
-    padding:18px 14px;background:#04090f}
-  .logo{font-size:26px;font-weight:800;letter-spacing:.5px}
-  a.logo{display:block;color:inherit;text-decoration:none;cursor:pointer}
-  a.logo:hover{opacity:.85}
-  .logo span{color:var(--gold)}
-  .logo small{display:block;font-size:10px;letter-spacing:2.5px;color:var(--muted);font-weight:600}
-  nav{margin-top:34px}
-  nav .cap{font-size:10px;letter-spacing:2px;color:var(--muted);margin:0 8px 10px}
-  nav a{display:block;padding:11px 12px;border-radius:8px;color:var(--text);
-    text-decoration:none;margin-bottom:4px;font-weight:600}
-  nav a.active{background:linear-gradient(90deg,#3a2c05,#1c1605);color:var(--gold2);
-    border-left:3px solid var(--gold)}
-  main{flex:1;padding:12px 20px 24px;min-width:0}
-  .topbar{display:flex;justify-content:flex-end;gap:10px;align-items:center;flex-wrap:wrap}
-  .pill{border:1px solid var(--border);background:var(--panel);border-radius:9px;
-    padding:8px 14px;font-size:13px;font-weight:700}
-  .pill .dot{display:inline-block;width:9px;height:9px;border-radius:50%;
-    background:var(--green);margin-right:7px}
-  .pill.amber{color:var(--gold2);border-color:#5a4308;background:var(--amber-bg)}
-  .pill.red{color:#fca5a5;border-color:#7f1d1d;background:var(--red-bg)}
-  button{cursor:pointer}
-  .btn{background:var(--panel);color:var(--text);border:1px solid var(--border);
-    border-radius:9px;padding:8px 16px;font-weight:700}
-  .btn:hover{border-color:var(--gold)}
-  h1{font-size:38px;margin:4px 0 2px}
-  .kicker{color:var(--gold);font-weight:800;letter-spacing:1.5px;font-size:13px}
-  .sub{color:var(--muted);margin:0 0 16px}
-  .card{background:var(--panel);border:1px solid var(--border);border-radius:14px;
-    padding:18px 20px;margin-bottom:16px}
-  /* card de viés (v2: bloco interno do card unificado) */
-  .bias-inner{border-radius:12px;padding:14px 16px;margin-top:12px}
-  .bias-inner.pos{background:linear-gradient(120deg,#06351c,#071a10)}
-  .bias-inner.neg{background:linear-gradient(120deg,#2a0d10,#140a10)}
-  .bias-inner.neu{background:linear-gradient(120deg,#2a2105,#141005)}
-  .bias-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:flex-start}
-  .bias-label{font-size:32px;font-weight:900;line-height:1.05}
-  .bias-score{font-size:32px;font-weight:900}
-  .bias-meta{color:var(--muted);font-size:14px;margin-top:6px}
-  .bar{position:relative;height:14px;border-radius:8px;margin:14px 0 6px;
-    background:linear-gradient(90deg,var(--red),#334155 50%,var(--green))}
-  .marker{position:absolute;top:-5px;width:4px;height:24px;background:#fff;
-    border-radius:2px;transform:translateX(-50%);box-shadow:0 0 8px #000;
-    transition:left 1.4s ease}
-  .bar-labels{display:flex;justify-content:space-between;font-size:12px;font-weight:800}
-  .reasons{display:flex;gap:40px;flex-wrap:wrap;margin-top:12px;font-size:15px}
-  .reasons b{display:block;margin-bottom:4px}
-  .risk{color:var(--muted);font-size:12.5px;margin-top:14px}  /* parâmetros */
-  .section-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-  .section-title{font-size:20px;font-weight:900;letter-spacing:.4px}
-  .section-title::before{content:"";display:inline-block;width:4px;height:20px;
-    background:var(--gold);margin-right:10px;vertical-align:-3px;border-radius:2px}
-  .params{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-top:14px}
-  .param{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:16px}
-  .param .name{color:var(--muted);font-weight:700;padding-right:36px}
-  .param .value{font-size:34px;font-weight:900;margin:8px 0 2px}
-  .param .src{color:var(--muted);font-size:13px;margin-bottom:14px}
-  .badge{display:inline-block;font-size:11px;font-weight:800;border-radius:6px;
-    padding:3px 8px;background:var(--green-bg);color:#4ade80;margin-left:8px;vertical-align:middle}
-  .badge.proxy{background:var(--amber-bg);color:var(--gold2)}
-  .copy{width:100%;background:transparent;border:1px solid #6b520d;color:var(--gold2);
-    border-radius:8px;padding:10px;font-weight:800}
-  .copy:hover{background:#241b04}
-  .param{position:relative}
-  .copy-ic{position:absolute;top:10px;right:10px;width:32px;height:32px;
-    background:var(--panel);border:1px solid var(--border);color:var(--muted);
-    border-radius:8px;font-size:15px;line-height:1;padding:0}
-  .copy-ic:hover{border-color:var(--gold);color:var(--gold2)}
-  .checks{display:flex;gap:28px;flex-wrap:wrap;align-items:center;margin-top:14px;color:#c7d5e4}
-  .copy-all{background:var(--gold);color:#171106;border:none;border-radius:9px;
-    padding:13px 22px;font-weight:900;margin-left:auto}
-  /* confluências */
-  .groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:14px}
-  .group{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
-  .group h3{margin:0 0 10px;font-size:16px}
-  .group h3 .gscore{float:right;color:var(--muted);font-size:13px}
-  .bias-tag{font-size:10.5px;font-weight:900;letter-spacing:.6px;border-radius:6px;
-    padding:3px 8px;margin-left:8px;vertical-align:2px;white-space:nowrap}
-  .bias-tag.alta{background:var(--green-bg);color:#4ade80}
-  .bias-tag.baixa{background:var(--red-bg);color:#fca5a5}
-  .bias-tag.neutro{background:var(--amber-bg);color:var(--gold2)}
-  .signal{display:flex;justify-content:space-between;align-items:center;gap:8px;
-    padding:7px 0;border-top:1px solid #14243a;font-size:14.5px}
-  .signal:first-of-type{border-top:none}
-  .signal .chg{font-weight:800;font-variant-numeric:tabular-nums}
-  .up{color:#4ade80}.down{color:#f87171}
-  .tag{font-size:11px;font-weight:800;border-radius:6px;padding:3px 8px;white-space:nowrap}
-  .tag.buy{background:var(--green-bg);color:#4ade80}
-  .tag.sell{background:var(--red-bg);color:#fca5a5}
-  .tag.flat{background:#1e293b;color:var(--muted)}
-  .stale{opacity:.45}
-  /* destaque Europa x USD/MXN (v2: linha compacta dentro do card de viés) */
-  .pair-card{padding:4px 2px 0}
-  .pair-row{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
-  .pair-side{display:flex;flex-direction:column;gap:2px;font-size:15px}
-  .pair-side.right{text-align:right;align-items:flex-end}
-  .pair-side-name{color:var(--muted);font-weight:700}
-  .pair-side b{font-size:22px}
-  .pair-side-word{font-weight:800;font-size:15px}
-  .pair-mid{display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
-  .pair-mid-label{font-size:19px;font-weight:900;letter-spacing:.3px}
-  .pair-mid-score{color:var(--muted);font-weight:700;font-size:14px}
-  .pair-card.vendedora .pair-mid-label{color:#f87171}
-  .pair-card.compradora .pair-mid-label{color:#4ade80}
-  .pair-explain{color:var(--muted);margin-top:10px;font-size:12.5px}  /* agenda */
-  #agendaCard.amber{background:linear-gradient(120deg,#3a2a05,#171106);border-color:var(--amber)}
-  #agendaCard.red{background:linear-gradient(120deg,#3d0d12,#170a0c);border-color:var(--red)}
-  .agenda-big{font-size:24px;font-weight:900;margin:6px 0}
-  .event{display:flex;gap:14px;flex-wrap:wrap;padding:8px 0;border-top:1px solid #14243a;font-size:14.5px}
-  .event .when{font-weight:800;color:var(--gold2);min-width:110px}
-  .event .stars{color:var(--gold)}
-  footer{color:var(--muted);font-size:12.5px;margin-top:8px}
-  /* níveis do indicador */
-  .levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-top:14px}
-  .level{background:var(--panel2);border:1px solid var(--border);border-radius:12px;
-    padding:16px;border-top:4px solid var(--muted);min-width:0}
-  .level.maxima{border-top-color:#fb3c46}
-  .level.abertura{border-top-color:#38bdf8}
-  .level.precoJusto{border-top-color:#fbbf24}
-  .level.minima{border-top-color:#34d399}
-  .level .lname{color:var(--muted);font-weight:800;font-size:13px;letter-spacing:.5px}
-  .level .lvalue{font-size:clamp(26px,2.4vw,40px);font-weight:900;margin:8px 0 2px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-  .level .ldist{color:var(--muted);font-size:13.5px;margin-bottom:12px}
-  .level.flash{animation:flash 1s ease-in-out 3}
-  @keyframes flash{50%{background:#4a3503;border-color:var(--gold)}}
-  .bell{width:100%;background:transparent;border:1px solid var(--border);color:var(--muted);
-    border-radius:8px;padding:9px;font-weight:800}
-  .bell.on{border-color:#6b520d;color:var(--gold2)}
-  .price-now{font-size:30px;font-weight:900}
-  .ajuste-input{width:70px;background:var(--panel2);color:var(--text);
-    border:1px solid var(--border);border-radius:8px;padding:8px;font-weight:800}
-  @media(max-width:1100px){.levels{grid-template-columns:repeat(2,1fr)}}
-  .context{font-size:12.5px;font-weight:800;border-radius:6px;padding:4px 8px;
-    display:inline-block;margin-bottom:12px}
-  .context.favor{background:var(--green-bg);color:#4ade80}
-  .context.contra{background:var(--red-bg);color:#fca5a5}
-  .context.neutro{background:var(--amber-bg);color:var(--gold2)}
-  .config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-top:14px}
-  .config-box{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:16px}
-  .config-box label{display:block;margin:10px 0;font-weight:600}
-  .config-input{width:100%;background:var(--panel);color:var(--text);
-    border:1px solid var(--border);border-radius:8px;padding:11px;margin-top:6px;font-size:15px}
-  .touch-row{display:flex;gap:14px;flex-wrap:wrap;padding:8px 0;
-    border-top:1px solid #14243a;font-size:14px}
-  #scoreCanvas{width:100%;height:180px;display:block;margin-top:10px}
-  pre.preopen{white-space:pre-wrap;font-family:inherit;font-size:15px;line-height:1.55;margin:10px 0}
-  @media(max-width:1100px){.params{grid-template-columns:repeat(2,1fr)}aside{display:none}}
-  /* ===== MOBILE ===== */
-  @media(max-width:760px){
-    .layout{display:block}
-    aside{display:block;width:auto;flex:none;border-right:none;
-      border-bottom:1px solid var(--border);padding:10px 12px 8px;
-      position:sticky;top:0;z-index:50;background:rgba(4,9,15,.96);
-      backdrop-filter:blur(8px)}
-    .logo{font-size:21px}
-    .logo small{display:inline;margin-left:8px;font-size:9px;letter-spacing:1.8px}
-    nav{margin-top:8px;display:flex;gap:6px;overflow-x:auto;
-      -webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
-    nav::-webkit-scrollbar{display:none}
-    nav .cap{display:none}
-    nav a{flex:0 0 auto;padding:9px 13px;margin:0;font-size:14px;
-      border:1px solid var(--border);border-radius:999px;white-space:nowrap}
-    nav a.active{border-left:1px solid var(--gold)}
-    main{padding:12px 12px calc(28px + env(safe-area-inset-bottom))}
-    .topbar{justify-content:flex-start;gap:8px}
-    .pill{font-size:12px;padding:7px 10px}
-    .btn{min-height:44px;padding:10px 14px}
-    h1{font-size:27px}
-    .kicker{font-size:11.5px}
-    .sub{font-size:14px}
-    .card{padding:15px 14px;border-radius:12px;margin-bottom:12px}
-    .bias-label{font-size:31px}
-    .bias-score{font-size:31px}
-    .reasons{gap:18px;font-size:14px}
-    .section-title{font-size:17px}
-    .params{grid-template-columns:repeat(2,1fr);gap:10px}
-    .param{padding:13px}
-    .param .value{font-size:31px}
-    .copy{min-height:44px}
-    .checks{gap:12px}
-    .copy-all{width:100%;margin-left:0;min-height:50px;font-size:16px}
-    .levels{grid-template-columns:repeat(2,1fr);gap:10px}
-    #extremosGrid{grid-template-columns:repeat(2,1fr) !important}
-    .level{padding:13px}
-    .level .lvalue{font-size:29px}
-    .bell{min-height:44px}
-    .price-now{font-size:24px}
-    .groups{grid-template-columns:1fr;gap:10px}
-    .pair-label{font-size:27px}
-    .pair-score{font-size:27px}
-    .pair-score{font-size:21px}
-    .pair-values{gap:20px}
-    .agenda-big{font-size:19px}
-    .event{gap:6px 12px}
-    .event .when{min-width:0}
-    .config-grid{grid-template-columns:1fr}
-    .config-input{font-size:16px;min-height:48px}
-    .ajuste-input{font-size:16px;min-height:44px}
-    input[type="checkbox"]{width:20px;height:20px;vertical-align:-4px}
-    #scoreCanvas{height:90px}
-    .v2-top,.v2-main{display:block}
-    .brand{font-size:22px}
-    .brand-sub{font-size:14px}
-    #priceChart{height:280px !important}
-    .touch-row{gap:6px 12px;font-size:13.5px}
-  }
-  @media(max-width:420px){
-    .params{grid-template-columns:repeat(2,1fr)}
-    .param .value{font-size:27px}
-    .level .lvalue{font-size:25px}
-    .bias-label{font-size:27px}
-    .bias-score{font-size:27px}
-  }
+/* ═══════════════ TOKENS — não alterar; a identidade nasce do dólar/B3 ═══════════════ */
+:root{
+  --bg0:#070C12; --bg1:#0B131C;
+  --surface:#101A26; --surface2:#152232; --deep:#0C141E;
+  --line:rgba(94,234,212,.10); --line2:rgba(94,234,212,.24);
+  --ink:#E9F4F4; --muted:#8FA6B2; --faint:#5E7482;
+  --green:#3ADF7C; --red:#FF5C6C; --amber:#FFB020; --blue:#4DA3FF;
+  --violet:#A78BFA; --magenta:#F06BFF; --teal:#2DD4BF; --cyan:#22D3EE;
+  --buy:#3ADF7C; --sell:#FF5C6C;
+  --r:16px; --gap:20px; --hdr:100px; --side:232px; --nav:0px;
+  --fd:'Space Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --fm:'IBM Plex Mono',ui-monospace,'Cascadia Mono',Consolas,monospace;
+}
+@media (max-width:1199px){ :root{--nav:64px} }
+@media (max-width:899px){ :root{--hdr:88px; --gap:14px} }
 
-  /* ===== LAYOUT v2 — uma tela em desktop ===== */
-  .brand-row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
-  .brand{font-size:30px;font-weight:900;letter-spacing:.5px}
-  .brand-gem{color:var(--gold)}
-  .brand-sub{color:var(--muted);font-size:20px;font-weight:700;letter-spacing:0}
-  .v2-top{display:grid;grid-template-columns:1fr 430px;gap:14px;margin-bottom:14px}
-  .v2-top>.card,.v2-main>.card,.v2-side>.card{margin-bottom:0}
-  .v2-top-left{display:flex;flex-direction:column;gap:14px;min-width:0}
-  .v2-top-left>.card{margin-bottom:0}
-  .v2-bias{padding:16px 20px}
-  .v2-main{display:grid;grid-template-columns:1.12fr 1fr;gap:14px;margin-bottom:14px;align-items:start}
-  .v2-side{display:flex;flex-direction:column;gap:14px}
-  #confluencias .groups{display:block;margin-top:12px}
-  #confluencias .group{margin-bottom:10px}
-  #confluencias .group:last-child{margin-bottom:0}
-  .group-sum{cursor:pointer;user-select:none}
-  .group-sum:hover{color:var(--gold2)}
-  .group-chevron{display:inline-block;width:20px;color:var(--gold2)}
-  .group-detail{margin-top:4px}
-  .extremos-mini{background:var(--panel2);border:1px solid var(--border);border-radius:10px;
-    padding:10px 12px;margin-top:12px;font-size:13.5px;color:var(--muted)}
-  .extremos-mini b{color:var(--text);font-variant-numeric:tabular-nums}
-  .levels-detail{margin-top:12px}
-  .levels-detail summary{cursor:pointer;font-weight:800;font-size:13.5px;color:var(--gold2)}
-  .levels-detail .levels{margin-top:12px}
-  details.card summary{cursor:pointer}
-  .pano-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
-  .pano-item{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px}
-  .pano-item b{display:block;margin-bottom:4px;font-size:13.5px}
-  .pano-item span{color:var(--muted);line-height:1.45}
-  .pano-btns{display:flex;gap:10px;margin-top:12px}
-  .mini-btn{border-radius:999px}
-  .pano-detail{background:var(--panel2);border:1px solid var(--border);border-radius:10px;
-    padding:10px 12px;margin-top:10px;font-size:13.5px;color:var(--muted)}
-  .pano-detail b{color:var(--text)}
-  .noticia-item{margin-top:10px;font-size:13.5px;color:var(--muted);line-height:1.5}
-  /* estado de carregamento do gráfico (v2.2): cobre a área escura até as velas chegarem */
-  #priceChart{position:relative}
-  .chart-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);font-size:14px;font-weight:700;background:#0b1220;border-radius:10px;z-index:2}
-  .chart-loading .spin{display:inline-block;animation:spin 1.1s linear infinite;font-size:18px}
-  @keyframes spin{to{transform:rotate(360deg)}}
-  .noticia-item b{color:var(--text)}
-  .config-toggle{background:transparent;border:none;color:var(--text);padding:0;cursor:pointer;font-family:inherit;text-align:left}
-  .config-toggle:hover{color:var(--gold2)}
-  @media(max-width:1400px){
-    .v2-top{grid-template-columns:1fr 380px}
-    .brand{font-size:25px}
-    .brand-sub{font-size:17px}
-  }
-  @media(max-width:1100px){
-    .v2-top,.v2-main{grid-template-columns:1fr}
-  }
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:var(--fd); background:var(--bg0); color:var(--ink);
+  font-size:14px; line-height:1.45; overflow-x:hidden;
+  padding-top:var(--hdr); padding-bottom:calc(var(--nav) + env(safe-area-inset-bottom,0px));
+  -webkit-font-smoothing:antialiased;
+}
+/* fundo em camadas: aurora petróleo/âmbar + grão */
+body::before{content:"";position:fixed;inset:-20%;z-index:-2;pointer-events:none;
+  background:
+    radial-gradient(42% 34% at 12% 8%, rgba(45,212,191,.13), transparent 70%),
+    radial-gradient(36% 30% at 88% 92%, rgba(255,176,32,.09), transparent 70%),
+    radial-gradient(30% 26% at 78% 22%, rgba(240,107,255,.06), transparent 70%),
+    linear-gradient(160deg,var(--bg1),var(--bg0) 55%);
+  animation:aurora 30s ease-in-out infinite alternate;}
+body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.05;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.5 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");}
+@keyframes aurora{from{transform:translate(0,0) scale(1)}to{transform:translate(2.5%,2%) scale(1.05)}}
 
-  /* ===== LAYOUT v2 FIX — tela única em desktop 1920x1080 ===== */
-  /* Só desktop largo: compacta alturas/paddings para viés, parâmetros,
-     gráfico, confluências e Panorama Global caberem em ~1000px de altura.
-     Agenda e Configurações ficam abaixo da dobra, como antes. */
-  @media(min-width:1101px){
-    main{padding:8px 16px 12px}
-    .brand-row{margin-bottom:6px}
-    .brand{font-size:24px}
-    .brand-sub{font-size:16px}
-    .pill{padding:6px 10px;font-size:12px}
-    .btn{padding:6px 12px}
-    .card{padding:10px 14px;margin-bottom:8px}
-    .kicker{font-size:12px}
-    .section-title{font-size:17px}
-    .sub{margin-bottom:8px}
-    .v2-top{grid-template-columns:1fr 400px;gap:8px;margin-bottom:8px}
-    .v2-bias{padding:8px 12px}
-    .bias-inner{padding:6px 10px;margin-top:4px}
-    .bias-label,.bias-score{font-size:20px}
-    .bias-meta{font-size:12px;margin-top:2px}
-    .bar{height:8px;margin:6px 0 3px}
-    .marker{height:15px;top:-3px}
-    .bar-labels{font-size:11px}
-    .reasons{gap:20px;margin-top:4px;font-size:12.5px}
-    .risk{font-size:11px;margin-top:4px}
-    .pair-side b{font-size:16px}
-    .pair-side-word{font-size:13px}
-    .pair-mid-label{font-size:14px}
-    .pair-mid-score{font-size:12px}
-    .pair-explain{margin-top:3px;font-size:11px}
-    .price-now{font-size:24px}
-    #niveis{padding:8px 12px}
-    .extremos-mini{padding:6px 10px;margin-top:4px;font-size:12.5px}
-    .levels-detail{margin-top:6px}
-    .params{gap:10px;margin-top:8px}
-    .param{padding:10px 12px}
-    .param .name .badge{display:inline-block;margin:4px 0 0}
-    .param .value{font-size:26px;margin:4px 0 0}
-    .param .src{font-size:12px;margin-bottom:6px}
-    .copy-ic{width:28px;height:28px;top:8px;right:8px}
-    .checks{margin-top:6px}
-    .v2-main{gap:8px;margin-bottom:8px}
-    #grafico .sub{font-size:12px;margin:2px 0 0}
-    #chartOhlc{font-size:12px;margin-top:6px}
-    #priceChart{height:300px !important}
-    .groups{gap:8px;margin-top:8px}
-    .group{padding:10px 12px;margin-bottom:8px}
-    .group h3{font-size:14.5px;margin-bottom:6px}
-    .group .signal{padding:5px 0;font-size:13.5px}
-    .v2-side{gap:8px}
-    .pano-grid{grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
-    #ptaxGrid{grid-template-columns:repeat(4,1fr)}
-    .pano-item{padding:8px 10px;font-size:12.5px}
-    .pano-btns{margin-top:8px}
-    footer{margin-top:4px}
-    /* v2.2: coluna esquerda do topo (viés + parâmetros) e teto de altura */
-    .v2-top-left{gap:8px}
-    .v2-top>*,.v2-main>*,.v2-side>*{min-width:0}
-    #grafico .sub{display:none}
-    #confluencias .sub{font-size:12px;margin:2px 0 0}
-    #confluencias .group{margin-bottom:8px}
-    .pano-item{padding:8px 10px}
-    #noticias .noticia-item{margin-top:6px}
-  }
+/* scrollbar própria */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:var(--deep)}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,var(--teal),#1a8f7e);border-radius:6px;border:2px solid var(--deep)}
+::-webkit-scrollbar-thumb:hover{background:var(--amber)}
+*{scrollbar-width:thin;scrollbar-color:#1a8f7e var(--deep)}
 
-  /* ===== MOBILE APP ===== */
-  .mobile-summary,.bottom-nav,#wakeBtn{display:none}
-  @media(max-width:760px){
-    aside nav{display:none}
-    .mobile-summary{display:flex;gap:10px;align-items:center;justify-content:space-between;
-      position:sticky;top:57px;z-index:49;margin:10px 0 12px;padding:10px 12px;
-      border:1px solid var(--border);border-radius:12px;background:rgba(10,20,32,.96);
-      backdrop-filter:blur(8px);font-size:13px;font-weight:800}
-    .mobile-summary .ms-bias{white-space:nowrap}
-    .mobile-summary .ms-price{color:var(--gold2);white-space:nowrap}
-    .mobile-summary .ms-near{color:var(--muted);text-align:right;font-weight:700}
-    #wakeBtn{display:inline-block}
-    .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;
-      background:rgba(4,9,15,.97);border-top:1px solid var(--border);
-      padding:6px 6px calc(6px + env(safe-area-inset-bottom));
-      backdrop-filter:blur(10px)}
-    .bottom-nav a{flex:1;text-align:center;color:var(--muted);text-decoration:none;
-      font-size:11px;font-weight:800;padding:7px 2px;border-radius:10px;line-height:1.25}
-    .bottom-nav a .ic{display:block;font-size:19px;line-height:1.15}
-    .bottom-nav a.active{color:var(--gold2);background:#241b04}
-    main{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
-    section.card{scroll-margin-top:128px}
-  }
+::selection{background:rgba(45,212,191,.3)}
+a{color:var(--teal);text-decoration:none}
+button{font-family:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,select{font-family:inherit;color:var(--ink)}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:6px}
+.mono{font-family:var(--fm);font-variant-numeric:tabular-nums}
+.up{color:var(--green)} .dn{color:var(--red)} .nt{color:var(--amber)}
+svg.ic{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ═══════════════ HEADER FIXO + TICKER ═══════════════ */
+#hdr{position:fixed;top:0;left:0;right:0;z-index:70;background:rgba(9,15,22,.86);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.hdr-row{display:flex;align-items:center;gap:14px;height:64px;padding:0 20px}
+.brand{display:flex;align-items:center;gap:10px;flex:none}
+.brand .mark{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(135deg,#0f2e28,#123a2c);border:1px solid var(--line2);box-shadow:0 0 18px rgba(58,223,124,.18)}
+.brand b{font-size:16px;letter-spacing:.06em}
+.brand small{display:block;font-size:9.5px;letter-spacing:.22em;color:var(--teal);font-family:var(--fm);text-transform:uppercase}
+.sess{font-family:var(--fm);font-size:11px;color:var(--muted);border:1px solid var(--line);
+  padding:4px 9px;border-radius:8px;background:var(--deep);flex:none}
+.hdr-clock{display:flex;align-items:baseline;gap:10px;margin-left:auto;min-width:0}
+#clock{font-family:var(--fm);font-size:21px;font-weight:600;letter-spacing:.02em}
+#clockDate{font-size:11.5px;color:var(--muted);font-family:var(--fm)}
+.conn{display:flex;align-items:center;gap:7px;font-family:var(--fm);font-size:10px;letter-spacing:.14em;color:var(--green);flex:none}
+.conn .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(58,223,124,.5);animation:pulse 2.2s infinite}
+.conn.paused{color:var(--amber)} .conn.paused .dot{background:var(--amber);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(58,223,124,.45)}70%{box-shadow:0 0 0 9px rgba(58,223,124,0)}100%{box-shadow:0 0 0 0 rgba(58,223,124,0)}}
+.hdr-actions{display:flex;align-items:center;gap:8px;flex:none}
+.chip{display:inline-flex;align-items:center;gap:7px;font-family:var(--fm);font-size:11px;
+  padding:6px 11px;border-radius:9px;border:1px solid var(--line);background:var(--deep);color:var(--muted);
+  transition:border-color .2s,transform .2s;white-space:nowrap}
+.chip:hover{border-color:var(--line2);transform:translateY(-1px)}
+.chip.evt{color:var(--amber);border-color:rgba(255,176,32,.35)}
+.chip.evt.soon{animation:blink 1.1s infinite}
+.chip.evt.done{color:var(--green);border-color:rgba(58,223,124,.35)}
+.chip.bcb{color:var(--amber)}
+@keyframes blink{50%{box-shadow:0 0 14px rgba(255,176,32,.45)}}
+.ibtn{position:relative;width:38px;height:38px;border-radius:10px;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--deep);color:var(--muted);transition:.2s}
+.ibtn:hover{color:var(--ink);border-color:var(--line2);transform:translateY(-1px)}
+.ibtn[aria-pressed="true"]{color:var(--teal);border-color:rgba(45,212,191,.4)}
+.ibtn.wake-on{color:var(--amber);border-color:rgba(255,176,32,.45)}
+.ibtn .badge{position:absolute;top:-5px;right:-5px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;
+  background:var(--red);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;font-family:var(--fm)}
+.ibtn .badge:empty{display:none}
+/* ticker marquee */
+.ticker{height:36px;border-top:1px solid var(--line);overflow:hidden;position:relative;
+  background:linear-gradient(90deg,rgba(12,20,30,.9),rgba(16,26,38,.9))}
+.ticker::before,.ticker::after{content:"";position:absolute;top:0;bottom:0;width:60px;z-index:2;pointer-events:none}
+.ticker::before{left:0;background:linear-gradient(90deg,var(--bg0),transparent)}
+.ticker::after{right:0;background:linear-gradient(-90deg,var(--bg0),transparent)}
+#tickerTrack{display:flex;gap:0;width:max-content;height:36px;align-items:center;animation:tick 46s linear infinite}
+.ticker:hover #tickerTrack{animation-play-state:paused}
+@keyframes tick{to{transform:translateX(-50%)}}
+.tk{display:inline-flex;align-items:center;gap:8px;padding:0 22px;font-family:var(--fm);font-size:11.5px;
+  border-right:1px solid var(--line);white-space:nowrap}
+.tk b{color:var(--muted);font-weight:500;letter-spacing:.06em}
+
+/* ═══════════════ SIDEBAR (≥1200) ═══════════════ */
+#side{position:fixed;top:var(--hdr);left:0;bottom:0;width:var(--side);z-index:60;
+  background:rgba(10,17,25,.72);border-right:1px solid var(--line);backdrop-filter:blur(10px);
+  display:flex;flex-direction:column;padding:18px 12px 14px;overflow-y:auto}
+#side .nav-k{font-family:var(--fm);font-size:9.5px;letter-spacing:.24em;color:var(--faint);padding:0 10px 10px;text-transform:uppercase}
+.nlink{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;color:var(--muted);
+  font-size:13px;font-weight:500;margin-bottom:2px;border:1px solid transparent;transition:.18s}
+.nlink svg.ic{width:16px;height:16px}
+.nlink:hover{color:var(--ink);background:var(--surface)}
+.nlink.active{color:var(--teal);background:linear-gradient(90deg,rgba(45,212,191,.12),rgba(45,212,191,.03));border-color:rgba(45,212,191,.25)}
+.side-foot{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--line)}
+.side-foot .row{display:flex;justify-content:space-between;align-items:center;font-family:var(--fm);font-size:11px;color:var(--muted);padding:3px 0}
+#sideScore{font-weight:600}
+@media (max-width:1199px){#side{display:none}}
+
+/* ═══════════════ GRID PRINCIPAL ═══════════════ */
+main{margin-left:var(--side);padding:24px 26px 40px;max-width:1760px}
+@media (max-width:1199px){main{margin-left:0;padding:18px 16px 32px}}
+.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}
+.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+[id]{scroll-margin-top:calc(var(--hdr) + 14px)}
+@media (max-width:1199px){
+  .c3,.c4,.c5{grid-column:span 6}.c7,.c8{grid-column:span 12}
+  #biasCard{grid-column:span 12}#eventoCard{grid-column:span 6}#precoCard{grid-column:span 6}
+}
+@media (max-width:767px){.grid>*{grid-column:span 12 !important}#biasCard{overflow:hidden}}
+
+/* ═══════════════ CARD BASE ═══════════════ */
+.card{position:relative;background:linear-gradient(180deg,var(--surface),var(--deep));
+  border:1px solid var(--line);border-radius:var(--r);padding:18px;min-width:0;
+  opacity:0;transform:translateY(16px);transition:opacity .55s ease,transform .55s ease,border-color .25s,box-shadow .25s}
+.card.in{opacity:1;transform:none}
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.045),transparent 26%)}
+.card:hover{border-color:var(--line2);box-shadow:0 8px 30px rgba(0,0,0,.35),0 0 0 1px rgba(45,212,191,.06)}
+.kick{display:flex;align-items:center;gap:8px;font-family:var(--fm);font-size:10.5px;font-weight:600;
+  letter-spacing:.16em;text-transform:uppercase;color:var(--teal);margin-bottom:12px}
+.kick svg.ic{width:14px;height:14px}
+.kick .spacer{flex:1}
+.sub{font-size:11.5px;color:var(--muted)}
+.note{font-size:11px;color:var(--faint);line-height:1.5}
+.pill{display:inline-flex;align-items:center;gap:5px;font-family:var(--fm);font-size:10px;font-weight:600;
+  letter-spacing:.08em;padding:3px 9px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pill.g{color:var(--green);border-color:rgba(58,223,124,.35);background:rgba(58,223,124,.08)}
+.pill.r{color:var(--red);border-color:rgba(255,92,108,.35);background:rgba(255,92,108,.08)}
+.pill.a{color:var(--amber);border-color:rgba(255,176,32,.35);background:rgba(255,176,32,.08)}
+.pill.b{color:var(--blue);border-color:rgba(77,163,255,.35);background:rgba(77,163,255,.08)}
+.pill.v{color:var(--violet);border-color:rgba(167,139,250,.35);background:rgba(167,139,250,.08)}
+.pill.t{color:var(--teal);border-color:rgba(45,212,191,.35);background:rgba(45,212,191,.08)}
+.pill.m{color:var(--magenta);border-color:rgba(240,107,255,.35);background:rgba(240,107,255,.08)}
+.hr{height:1px;background:var(--line);margin:12px 0}
+
+/* botões */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:13px;
+  padding:10px 16px;border-radius:11px;border:1px solid var(--line2);background:var(--surface2);
+  color:var(--ink);transition:.2s;min-height:40px}
+.btn:hover{transform:translateY(-1px);border-color:var(--teal);box-shadow:0 4px 16px rgba(45,212,191,.12)}
+.btn:active{transform:translateY(0)}
+.btn-pri{background:linear-gradient(135deg,var(--teal),var(--green));color:#06251A;border-color:transparent}
+.btn-pri:hover{box-shadow:0 6px 20px rgba(58,223,124,.3);border-color:transparent}
+.btn-sm{padding:7px 12px;font-size:12px;min-height:34px;border-radius:9px}
+.btn-danger{border-color:rgba(255,92,108,.4);color:var(--red)}
+.btn-danger:hover{border-color:var(--red);box-shadow:0 4px 16px rgba(255,92,108,.15)}
+.btn[disabled]{opacity:.45;pointer-events:none}
+
+/* switch */
+.sw{appearance:none;-webkit-appearance:none;width:38px;height:21px;border-radius:99px;background:var(--surface2);
+  border:1px solid var(--line2);position:relative;cursor:pointer;transition:.2s;flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;
+  background:var(--faint);transition:.2s}
+.sw:checked{background:linear-gradient(135deg,rgba(45,212,191,.5),rgba(58,223,124,.5));border-color:var(--teal)}
+.sw:checked::after{left:19px;background:#EAFFF6}
+.sw-row{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 0;font-size:13px;cursor:pointer;min-height:24px}
+.sw-row span{color:var(--muted)} .sw-row:hover span{color:var(--ink)}
+
+/* inputs */
+.inp{width:100%;background:var(--deep);border:1px solid var(--line2);border-radius:10px;
+  padding:10px 12px;font-size:13px;color:var(--ink);transition:.2s;min-height:40px}
+.inp:focus{outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(45,212,191,.15)}
+.inp.mono{font-family:var(--fm)}
+label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+
+/* ═══════════════ CARD VIÉS (gauge) ═══════════════ */
+#biasCard{background:linear-gradient(150deg,#12202e,var(--deep) 60%);overflow:hidden}
+#biasCard .glow{position:absolute;top:-60px;right:-60px;width:220px;height:220px;border-radius:50%;
+  background:radial-gradient(circle,rgba(45,212,191,.14),transparent 70%);pointer-events:none}
+.gauge-wrap{position:relative;width:260px;max-width:100%;margin:4px auto 0}
+.gauge-wrap svg{width:100%;display:block}
+#gaugeNeedle{transition:transform .9s cubic-bezier(.22,1.2,.36,1);transform-origin:130px 140px}
+.gauge-lbl{position:absolute;font-family:var(--fm);font-size:10px;color:var(--faint)}
+.gauge-center{text-align:center;margin-top:-34px;position:relative}
+#scoreVal{font-family:var(--fm);font-size:42px;font-weight:600;line-height:1}
+#scoreVal small{font-size:15px;color:var(--faint);font-weight:400}
+#biasLabel{margin:8px auto 0;display:inline-flex}
+.bias-stats{display:flex;gap:14px;justify-content:center;margin-top:14px;flex-wrap:wrap}
+.bstat{text-align:center}
+.bstat b{font-family:var(--fm);font-size:15px;display:block}
+.bstat span{font-size:10px;color:var(--faint);letter-spacing:.08em;text-transform:uppercase;font-family:var(--fm)}
+.drivers{margin-top:14px;display:grid;gap:7px}
+.driver{display:flex;gap:9px;align-items:flex-start;font-size:12.5px}
+.driver svg.ic{width:15px;height:15px;margin-top:1px}
+.driver .d-lbl{color:var(--faint);font-family:var(--fm);font-size:10px;letter-spacing:.1em;flex:none;width:52px;padding-top:2px}
+.driver .d-val{color:var(--muted)} .driver .d-val b{color:var(--ink);font-weight:600}
+#biasSuspend{position:absolute;inset:0;z-index:5;display:none;place-items:center;text-align:center;
+  background:rgba(7,12,18,.78);backdrop-filter:blur(7px);border-radius:inherit;padding:20px}
+#biasSuspend.on{display:grid}
+#biasSuspend .box svg.ic{width:34px;height:34px;color:var(--amber)}
+#biasSuspend h3{font-size:16px;letter-spacing:.1em;margin:10px 0 6px;color:var(--amber)}
+#biasSuspend p{font-size:12px;color:var(--muted);max-width:300px}
+#suspendCount{font-family:var(--fm);font-size:22px;color:var(--ink);margin-top:10px;display:block}
+
+/* ═══════════════ CARD PREÇO ═══════════════ */
+#estPrice{font-family:var(--fm);font-size:46px;font-weight:600;line-height:1.05;letter-spacing:-.01em;transition:color .3s}
+#estPrice.flash-up{color:var(--green)} #estPrice.flash-dn{color:var(--red)}
+.price-sub{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-family:var(--fm);font-size:11.5px;color:var(--muted)}
+.price-sub b{color:var(--ink);font-weight:500}
+.mini-ext{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.mx{background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:8px 10px;transition:.2s}
+.mx:hover{border-color:var(--line2)}
+.mx span{display:block;font-family:var(--fm);font-size:9px;letter-spacing:.12em;color:var(--faint)}
+.mx b{font-family:var(--fm);font-size:13.5px;font-weight:600}
+.mx.sup span{color:rgba(255,92,108,.75)} .mx.inf span{color:rgba(58,223,124,.75)}
+
+/* ═══════════════ CARD EVENTO ═══════════════ */
+#evtCount{font-family:var(--fm);font-size:34px;font-weight:600;letter-spacing:.02em;line-height:1.1}
+#evtCount.soon{color:var(--amber);animation:blink 1.1s infinite}
+.evt-bar{height:5px;border-radius:3px;background:var(--surface2);margin:12px 0;overflow:hidden}
+.evt-bar i{display:block;height:100%;width:0%;border-radius:3px;background:linear-gradient(90deg,var(--blue),var(--amber));transition:width 1s linear}
+.evt-meta{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+
+/* ═══════════════ GRÁFICO ═══════════════ */
+#grafico{padding-bottom:12px}
+.chart-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.tfs{display:flex;gap:4px;background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:3px}
+.tf{font-family:var(--fm);font-size:11px;padding:5px 10px;border-radius:7px;color:var(--muted);transition:.15s;min-height:24px}
+.tf:hover{color:var(--ink)}
+.tf.active{background:linear-gradient(135deg,rgba(45,212,191,.25),rgba(58,223,124,.18));color:var(--teal);font-weight:600}
+#chartLegend{font-family:var(--fm);font-size:11px;color:var(--muted);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.chart-wrap{position:relative;height:430px;border-radius:12px;overflow:hidden;background:var(--deep);border:1px solid var(--line)}
+@media (max-width:767px){.chart-wrap{height:310px}}
+#chartCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;display:block}
+.chart-keys{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-family:var(--fm);font-size:10px;color:var(--muted)}
+.ck{display:inline-flex;align-items:center;gap:5px}
+.ck i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.chart-hint{font-size:10.5px;color:var(--faint);margin-top:6px}
+
+/* ═══════════════ NÍVEIS ═══════════════ */
+.lv{display:flex;align-items:center;gap:12px;padding:11px 10px;border-radius:12px;border:1px solid transparent;transition:.2s}
+.lv:hover{background:var(--surface2);border-color:var(--line)}
+.lv.touched{animation:touchflash 1.4s ease}
+@keyframes touchflash{0%{background:rgba(255,176,32,.28);border-color:var(--amber)}100%{background:transparent}}
+.lv-ic{width:10px;height:34px;border-radius:4px;flex:none}
+.lv-info{flex:1;min-width:0}
+.lv-info .nm{font-family:var(--fm);font-size:9.5px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
+.lv-info .vl{font-family:var(--fm);font-size:19px;font-weight:600}
+.lv-right{text-align:right;flex:none}
+.lv-dist{font-family:var(--fm);font-size:11.5px;display:block}
+.lv-ctx{font-size:9.5px;color:var(--faint);font-family:var(--fm);letter-spacing:.06em}
+.bell{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;border:1px solid var(--line);color:var(--faint);transition:.2s;flex:none}
+.bell:hover{border-color:var(--line2)}
+.bell[aria-pressed="true"]{color:var(--amber);border-color:rgba(255,176,32,.4);background:rgba(255,176,32,.07)}
+#lastTouch{font-size:11px;color:var(--muted);background:var(--deep);border:1px dashed var(--line2);border-radius:10px;padding:9px 11px;margin-top:10px;line-height:1.5}
+#lastTouch b{color:var(--amber)}
+
+/* ═══════════════ EXTREMOS / VTC ═══════════════ */
+.ext-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;transition:.15s}
+.ext-row:hover{background:var(--surface2)}
+.ext-row .code{font-family:var(--fm);font-size:10.5px;font-weight:600;width:86px;flex:none}
+.ext-row .val{font-family:var(--fm);font-size:15px;font-weight:600;flex:none}
+.ext-row .dist{font-family:var(--fm);font-size:11px;color:var(--muted);margin-left:auto;text-align:right}
+.ext-row .flame{color:var(--amber);display:inline-flex;align-items:center;gap:3px;font-size:9.5px;font-family:var(--fm)}
+.vtc-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px}
+.vtc-row:hover{background:var(--surface2)}
+.vtc-row .code{font-family:var(--fm);font-size:10.5px;font-weight:600;flex:1}
+.vtc-row .val{font-family:var(--fm);font-size:15px;font-weight:600}
+.vtc-row .val.wait{color:var(--faint);font-size:11px;font-weight:400}
+.ptax-box{margin-top:12px;background:var(--deep);border:1px solid var(--line);border-radius:12px;padding:12px}
+.ptax-box .kick{margin-bottom:6px;color:var(--amber)}
+#ptaxVal{font-family:var(--fm);font-size:22px;font-weight:600}
+
+/* ═══════════════ PAR ═══════════════ */
+.par-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.par-tile{background:var(--deep);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+.par-tile .flag{font-size:22px}
+.par-tile .nm{font-family:var(--fm);font-size:10px;letter-spacing:.14em;color:var(--muted);margin:4px 0}
+.par-tile .var{font-family:var(--fm);font-size:19px;font-weight:600}
+.par-meter{position:relative;height:8px;border-radius:4px;margin:18px 4px 6px;
+  background:linear-gradient(90deg,var(--red),var(--amber) 50%,var(--green))}
+#parMarker{position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:var(--ink);
+  border:3px solid var(--bg0);transform:translate(-50%,-50%);transition:left .8s cubic-bezier(.22,1.2,.36,1);box-shadow:0 0 10px rgba(233,244,244,.5)}
+.par-scale{display:flex;justify-content:space-between;font-family:var(--fm);font-size:9px;color:var(--faint);margin:0 4px}
+.par-score-line{text-align:center;margin-top:12px}
+#parScore{font-family:var(--fm);font-size:24px;font-weight:600}
+
+/* ═══════════════ CONFLUÊNCIAS (acordeão) ═══════════════ */
+.grp{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--deep);overflow:hidden;transition:border-color .2s}
+.grp:hover{border-color:var(--line2)}
+.grp-h{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;text-align:left}
+.grp-h .g-nm{font-weight:600;font-size:13.5px}
+.grp-h .g-ct{font-family:var(--fm);font-size:10px;color:var(--faint)}
+.grp-h .g-sp{flex:1}
+.grp-h .g-contrib{font-family:var(--fm);font-size:14px;font-weight:600}
+.grp-h .chev{transition:transform .3s;color:var(--faint)}
+.grp.open .chev{transform:rotate(90deg)}
+.grp-b{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s ease}
+.grp.open .grp-b{grid-template-rows:1fr}
+.grp-bi{overflow:hidden;min-height:0}
+.sig{display:flex;align-items:center;gap:10px;padding:8px 14px;border-top:1px solid var(--line);font-size:12px;flex-wrap:wrap}
+.sig .s-nm{flex:1;min-width:110px;color:var(--muted)}
+.sig .s-peso{font-family:var(--fm);font-size:9.5px;color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.sig .s-var{font-family:var(--fm);font-size:12px;font-weight:600;width:74px;text-align:right}
+.sig .s-dir{font-size:10px;color:var(--faint);width:118px;text-align:right;font-family:var(--fm)}
+.sig.stale .s-nm,.sig.stale .s-var{opacity:.5}
+@media (max-width:480px){.sig .s-dir{width:100%;text-align:left;padding-left:2px}}
+
+/* ═══════════════ PANORAMA / SPARKS ═══════════════ */
+.pg-group{margin-bottom:12px}
+.pg-group .pg-k{font-family:var(--fm);font-size:9.5px;letter-spacing:.16em;color:var(--faint);text-transform:uppercase;margin-bottom:7px}
+.pg-chips{display:flex;gap:8px;flex-wrap:wrap}
+.pg-chip{display:inline-flex;align-items:center;gap:7px;background:var(--deep);border:1px solid var(--line);border-radius:9px;padding:6px 10px;font-family:var(--fm);font-size:11px}
+.pg-chip b{color:var(--muted);font-weight:500}
+.sparks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.spark{background:var(--deep);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.spark .sp-h{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--fm);font-size:10.5px;color:var(--muted)}
+.spark .sp-v{font-size:14px;font-weight:600}
+.spark svg{width:100%;height:34px;display:block;margin-top:6px}
+.spark .sp-p{font-size:9.5px;color:var(--faint);font-family:var(--fm);margin-top:4px}
+
+/* ═══════════════ JUROS BR ═══════════════ */
+.jr{display:flex;justify-content:space-between;align-items:center;padding:8px 4px;border-bottom:1px dashed var(--line);font-size:12.5px}
+.jr:last-of-type{border-bottom:0}
+.jr span{color:var(--muted)} .jr b{font-family:var(--fm);font-size:14px;font-weight:600}
+
+/* ═══════════════ PARÂMETROS ═══════════════ */
+.params{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+@media (max-width:1199px){.params{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media (max-width:767px){.params{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.param{position:relative;min-width:0;background:var(--deep);border:1px solid var(--line);border-radius:12px;padding:12px;transition:.2s}
+.param:hover{border-color:var(--line2);transform:translateY(-2px)}
+.param .p-idx{font-family:var(--fm);font-size:9px;color:var(--faint)}
+.param .p-nm{font-family:var(--fm);font-size:10px;letter-spacing:.1em;color:var(--teal);text-transform:uppercase;margin:2px 0 6px}
+.param .p-vl{font-family:var(--fm);font-size:20px;font-weight:600;line-height:1.1}
+.param .p-vl small{font-size:11px;color:var(--muted);font-weight:400}
+.param .p-src{font-size:9.5px;color:var(--faint);margin-top:6px;line-height:1.4;overflow-wrap:anywhere}
+.param .copy{position:absolute;top:8px;right:8px;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--faint);border:1px solid transparent}
+.param .copy:hover{color:var(--teal);border-color:var(--line2)}
+.param .copy svg.ic{width:13px;height:13px}
+.anti{display:flex;align-items:center;gap:8px;margin-top:12px;font-family:var(--fm);font-size:11px;color:var(--green)}
+
+/* ═══════════════ RESUMO ═══════════════ */
+#resumoText{white-space:pre-wrap;font-family:var(--fm);font-size:12px;line-height:1.7;color:var(--muted);
+  background:var(--deep);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;padding:14px;max-height:250px;overflow-y:auto}
+.resumo-actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+
+/* ═══════════════ AGENDA ═══════════════ */
+.ag-row{display:flex;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--deep);margin-bottom:10px;flex-wrap:wrap;transition:.2s}
+.ag-row:hover{border-color:var(--line2)}
+.ag-row.soon{border-color:rgba(255,176,32,.45);box-shadow:0 0 18px rgba(255,176,32,.08)}
+.ag-time{font-family:var(--fm);text-align:center;flex:none;width:74px}
+.ag-time b{font-size:17px;display:block}
+.ag-time span{font-size:9.5px;color:var(--faint)}
+.ag-stars{color:var(--amber);font-size:12px;letter-spacing:2px;flex:none}
+.ag-main{flex:1;min-width:180px}
+.ag-main .nm{font-weight:600;font-size:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ag-main .hint{font-size:11px;color:var(--faint);margin-top:3px}
+.ag-nums{display:flex;gap:16px;font-family:var(--fm);font-size:11px;flex:none}
+.ag-nums div{text-align:center}
+.ag-nums span{display:block;font-size:9px;color:var(--faint);letter-spacing:.1em;text-transform:uppercase}
+.ag-nums b{font-size:14px}
+.cur{font-family:var(--fm);font-size:9.5px;font-weight:700;color:var(--blue);border:1px solid rgba(77,163,255,.4);border-radius:5px;padding:1px 5px}
+
+/* ═══════════════ CONFIG ═══════════════ */
+#cfgGate{max-width:400px;margin:10px auto;text-align:center;padding:16px 0}
+#cfgGate .lock{width:52px;height:52px;border-radius:14px;margin:0 auto 12px;display:grid;place-items:center;
+  background:var(--deep);border:1px solid var(--line2);color:var(--amber)}
+#cfgGate h3{font-size:16px;margin-bottom:4px}
+#cfgGate .row{display:flex;gap:8px;margin-top:14px}
+#cfgGate.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+#cfgForm{display:none}
+#cfgForm.on{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+@media (max-width:767px){#cfgForm.on{grid-template-columns:1fr}}
+.cfg-num{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.api-row{display:flex;gap:8px}
+.api-row .inp{flex:1}
+
+/* ═══════════════ NAV INFERIOR MOBILE ═══════════════ */
+#bnav{position:fixed;left:0;right:0;bottom:0;z-index:65;display:none;height:calc(64px + env(safe-area-inset-bottom,0px));
+  padding-bottom:env(safe-area-inset-bottom,0px);background:rgba(9,15,22,.92);backdrop-filter:blur(14px);
+  border-top:1px solid var(--line);grid-template-columns:repeat(7,1fr)}
+@media (max-width:1199px){#bnav{display:grid}}
+.bn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--faint);font-size:9px;font-family:var(--fm);letter-spacing:.04em;position:relative}
+.bn svg.ic{width:18px;height:18px}
+.bn.active{color:var(--teal)}
+.bn.active::before{content:"";position:absolute;top:0;left:25%;right:25%;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--teal),var(--green))}
+
+/* ═══════════════ DRAWER ALERTAS / TOASTS ═══════════════ */
+#scrim{position:fixed;inset:0;z-index:80;background:rgba(4,8,12,.6);backdrop-filter:blur(2px);opacity:0;pointer-events:none;transition:.3s}
+#scrim.on{opacity:1;pointer-events:auto}
+#alertDrawer{position:fixed;top:var(--hdr);right:0;bottom:0;width:min(390px,100vw);z-index:90;
+  background:var(--bg1);border-left:1px solid var(--line2);transform:translateX(105%);transition:transform .35s cubic-bezier(.22,1,.36,1);
+  display:flex;flex-direction:column}
+#alertDrawer.on{transform:none}
+.dr-h{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.dr-h h3{font-size:15px;flex:1}
+#alertList{flex:1;overflow-y:auto;padding:12px 14px}
+.al{display:flex;gap:11px;padding:11px;border-radius:11px;border:1px solid var(--line);background:var(--deep);margin-bottom:8px;animation:alin .35s ease}
+@keyframes alin{from{opacity:0;transform:translateX(14px)}}
+.al .al-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none}
+.al .al-ic svg.ic{width:15px;height:15px}
+.al.touch .al-ic{background:rgba(255,176,32,.14);color:var(--amber)}
+.al.aprox .al-ic{background:rgba(77,163,255,.14);color:var(--blue)}
+.al.news .al-ic{background:rgba(255,92,108,.14);color:var(--red)}
+.al.info .al-ic{background:rgba(45,212,191,.14);color:var(--teal)}
+.al .al-t{font-size:12.5px;font-weight:600}
+.al .al-m{font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.45}
+.al .al-time{font-family:var(--fm);font-size:9.5px;color:var(--faint);margin-top:4px}
+.dr-empty{text-align:center;color:var(--faint);font-size:12px;padding:40px 20px}
+#toasts{position:fixed;right:16px;bottom:calc(var(--nav) + 16px + env(safe-area-inset-bottom,0px));z-index:120;display:flex;flex-direction:column;gap:8px;max-width:min(360px,calc(100vw - 32px))}
+.toast{display:flex;gap:10px;align-items:flex-start;background:var(--bg1);border:1px solid var(--line2);
+  border-radius:12px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.5);animation:tin .35s cubic-bezier(.22,1.2,.36,1)}
+@keyframes tin{from{opacity:0;transform:translateY(14px) scale(.96)}}
+.toast.out{opacity:0;transform:translateX(30px);transition:.3s}
+.toast svg.ic{width:16px;height:16px;margin-top:1px}
+.toast.success{border-color:rgba(58,223,124,.45)} .toast.success svg.ic{color:var(--green)}
+.toast.warn{border-color:rgba(255,176,32,.5)} .toast.warn svg.ic{color:var(--amber)}
+.toast.danger{border-color:rgba(255,92,108,.5)} .toast.danger svg.ic{color:var(--red)}
+.toast.info svg.ic{color:var(--teal)}
+.toast b{font-size:12.5px;display:block}
+.toast span{font-size:11.5px;color:var(--muted);line-height:1.4}
+.toast .tx{flex:1;min-width:0}
+.toast .close{color:var(--faint);flex:none}
+
+/* footer */
+footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
+@media (max-width:1199px){footer{margin-left:0;padding:0 16px 24px}}
+.foot-card{border:1px solid var(--line);border-radius:var(--r);background:var(--deep);padding:16px 18px;
+  display:flex;gap:18px;align-items:center;flex-wrap:wrap;font-family:var(--fm);font-size:10.5px;color:var(--faint)}
+.score-legend{flex:1;min-width:220px}
+.score-legend .bar{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--red),var(--amber) 50%,var(--green))}
+.score-legend .lb{display:flex;justify-content:space-between;margin-top:4px;font-size:9px}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001s !important;transition-duration:.001s !important}
+  #tickerTrack{animation:none}
+  .ticker{overflow-x:auto}
+  html{scroll-behavior:auto}
+}
+@media (max-width:899px){
+  .hdr-row{height:56px;padding:0 12px;gap:8px}
+  .brand small,#clockDate,.sess,.chip.bcb,.chip.evt{display:none}
+  #clock{font-size:16px}
+  .ticker{height:32px}#tickerTrack{height:32px}
+  .conn span{display:none}
+  #estPrice{font-size:38px}
+  .ibtn{width:34px;height:34px}
+  .brand b{font-size:14px}
+}
+
+.ptax-partials{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px;color:var(--muted);font:9px var(--fm)}.ptax-partials b{color:var(--ink)}
+
 </style>
-<script src="/lightweight-charts.js"></script>
 </head>
 <body>
-<div class="layout">
-  <aside>
-    <a class="logo" href="/" title="Voltar para a página inicial"><span>▥</span> CHARRAL<small>CENTRAL DE OPERAÇÕES</small></a>
-    <nav>
-      <p class="cap">NAVEGAÇÃO PRINCIPAL</p>
-      <a class="active" href="/">Operação</a>
-      <a href="#agendaCard">Agenda</a>
-      <a href="#niveis">Níveis</a>
-      <a href="#extremos">Extremos</a>
-      <a href="#vtc">VTC</a>
-      <a href="#grafico">Gráfico</a>
-      <a href="#confluencias">Análise</a>
-      <a href="#parametros">Dados</a>
-      <a href="#configuracoes">Configurações</a>
-    </nav>
-  </aside>
-  <main>
-    <div class="mobile-summary" id="mobileSummary">
-      <span class="ms-bias" id="msBias">Viés —</span>
-      <span class="ms-price" id="msPrice">WDO est. —</span>
-      <span class="ms-near" id="msNear">nível mais perto —</span>
+
+<!-- sprite de ícones (stroke = currentColor) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-logo" viewBox="0 0 24 24"><line x1="12" y1="3" x2="12" y2="21"/><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 14a8 8 0 1 1 16 0"/><line x1="12" y1="14" x2="16" y2="9"/><circle cx="12" cy="14" r="1.4" fill="currentColor"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><line x1="7" y1="4" x2="7" y2="20"/><rect x="4.5" y="8" width="5" height="7" rx="1"/><line x1="17" y1="3" x2="17" y2="21"/><rect x="14.5" y="7" width="5" height="8" rx="1"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></symbol>
+<symbol id="i-ext" viewBox="0 0 24 24"><path d="M12 3v6m0 6v6M8 6l4-3 4 3M8 18l4 3 4-3"/><line x1="4" y1="12" x2="20" y2="12"/></symbol>
+<symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 12c2.5-6 4.5-6 7 0s4.5 6 7 0 2-3 4-3"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
+<symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.8"/><path d="M4 5.5v13c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8v-13"/><path d="M4 12c0 1.5 3.6 2.8 8 2.8s8-1.3 8-2.8"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><line x1="3.5" y1="10" x2="20.5" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></symbol>
+<symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3m0 12.4v3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M2.8 12h3m12.4 0h3M4.9 19.1l2.1-2.1m10-10 2.1-2.1"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/></symbol>
+<symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M8.2 5.4A6 6 0 0 1 18 9c0 3.5 1 5 1.6 5.7M6.3 8.5C6.1 9 6 9.5 6 10c0 5-2 6-2 6h12"/><path d="M10 19a2.2 2.2 0 0 0 4 0"/><line x1="4" y1="3" x2="20" y2="21"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5m0 14v2.5M2.5 12H5m14 0h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/></symbol>
+<symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></symbol>
+<symbol id="i-vol-x" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><line x1="17" y1="9" x2="22" y2="15"/><line x1="22" y1="9" x2="17" y2="15"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18-3-4-3-14.5 0-18Z"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 3-4 5-4 10a4.5 4.5 0 0 0 9 0c0-2-1-3.5-2-4.5 0 1.5-1 2-2 2 .5-2.5 0-5.5-1-7.5Z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7.5A2.5 2.5 0 0 0 6 16h2"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5L7 4.5Z"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 9V3"/><line x1="7.5" y1="15" x2="16.5" y2="15"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M6 18 18 6M9 6h9v9"/></symbol>
+<symbol id="i-dn" viewBox="0 0 24 24"><path d="M6 6l12 12M18 9v9H9"/></symbol>
+<symbol id="i-wa" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.7-1.2A9 9 0 1 0 12 3Z"/><path d="M8.8 8.5c-.3 2.5 3.7 6.8 6.4 6.7l.6-1.6-2-1-.9.7c-1-.5-1.9-1.4-2.4-2.4l.7-.9-1-2-1.4.5Z"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></symbol>
+<symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.5 7.5a6.5 6.5 0 0 0 0 9m9-9a6.5 6.5 0 0 1 0 9M4.8 4.8a10 10 0 0 0 0 14.4m14.4-14.4a10 10 0 0 1 0 14.4"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.2L6.4 20l1.3-6.2L3 9.5l6.3-.7L12 3Z"/></symbol>
+</defs></svg>
+
+<!-- ══ HEADER — BIND: relógio servidor BRT, status websocket, próximo evento 3★ ══ -->
+<header id="hdr">
+  <div class="hdr-row">
+    <div class="brand">
+      <span class="mark"><svg class="ic" style="color:var(--green)"><use href="#i-logo"/></svg></span>
+      <div><b>CHARRAL</b><small>Central de Operações</small></div>
     </div>
-    <div class="brand-row">
-      <div class="brand"><span class="brand-gem">◆</span> CHARRAL <span class="brand-sub">— Central de Operações WDO</span></div>
-    <div class="topbar">
-      <span class="pill" id="clock">— BRT</span>
-      <span class="pill" id="connPill"><span class="dot"></span>DADOS CONECTADOS</span>
-      <span class="pill amber" id="nextEventPill" style="display:none"></span>
-      <button class="btn" id="soundBtn" title="Ativar som e notificação dos alertas">🔔 Alertas</button>
-      <button class="btn" id="wakeBtn" title="Manter a tela do celular acesa">☀ Tela acesa</button>
-      <button class="btn" id="bcbBtn" title="Suspender o viés se o BCB intervir">BCB atuou</button>
+    <span class="sess">WDO · F27</span>
+    <span class="chip bcb" id="bcbChip" title="BCB atuou no mercado de câmbio hoje"><svg class="ic" style="width:13px;height:13px"><use href="#i-zap"/></svg>BCB atuou</span>
+    <div class="hdr-clock">
+      <span id="clock" class="mono">--:--:--</span>
+      <span id="clockDate">aguardando servidor</span>
+      <span class="conn" id="connWrap"><span class="dot"></span><span id="connLabel">CONECTANDO</span></span>
     </div>
+    <div class="hdr-actions">
+      <button class="chip evt" id="evtChip" title="Próximo evento 3 estrelas — ir para agenda"><svg class="ic" style="width:13px;height:13px"><use href="#i-star"/></svg><span id="evtChipTime">3★ em 1h17min</span></button>
+      <button class="ibtn" id="btnSound" aria-pressed="true" title="Som dos alertas (ligado)"><svg class="ic"><use href="#i-vol"/></svg></button>
+      <button class="ibtn" id="btnWake" aria-pressed="false" title="Manter tela acesa (Wake Lock)"><svg class="ic"><use href="#i-sun"/></svg></button>
+      <button class="ibtn" id="btnAlerts" title="Central de alertas"><svg class="ic"><use href="#i-bell"/></svg><span class="badge" id="alertBadge"></span></button>
     </div>
+  </div>
+  <div class="ticker" aria-hidden="true"><div id="tickerTrack"><span class="tk"><b>CHARRAL</b><span class="mono">aguardando feed</span></span></div></div>
+</header>
 
-    <div class="v2-top">
-    <div class="v2-top-left">
-    <div class="card v2-bias" id="biasWrap">
-      <div class="kicker">VIÉS DO DIA — Europa × México</div>
-    <div id="pairCard"></div>
-    <div id="biasCard">      <div class="kicker">CONFLUÊNCIA INTERNACIONAL — VIÉS DO DÓLAR</div>
-      <div class="bias-head">
-        <div>
-          <div class="bias-label" id="biasLabel">CARREGANDO…</div>
-          <div class="bias-meta" id="biasMeta">coletando cotações</div>
-        </div>
-        <div class="bias-score" id="biasScore">—</div>
-      </div>
-      <div class="bar"><div class="marker" id="biasMarker" style="left:50%"></div></div>
-      <div class="bar-labels"><span style="color:#f87171">−100 VENDIDO</span><span style="color:#4ade80">+100 COMPRADO</span></div>
-      <div class="reasons">
-        <div><b id="favorTitle">A favor:</b><span id="favorList">—</span></div>
-        <div><b>Contra:</b><span id="againstList">—</span></div>
-      </div>
-      <div class="risk">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</div>
-    </div>
-    </div>
-    <section class="card" id="parametros">
-      <div class="section-head">
-        <div>
-          <div class="section-title">PARÂMETROS DIÁRIOS DO INDICADOR</div>
-          <div class="sub" style="margin:4px 0 0">Valores fixos · base coletada às 20h de dia útil para o próximo pregão · DXY0855 fecha às 08:55 BRT</div>
-        </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <span id="paramsDates" class="sub" style="margin:0"></span>
-          <span class="badge" id="paramsBadge">—</span>
-          <span class="pill" title="Sem atualização fora de hora">🔒 fixo · 20h / 08:55</span>
-        </div>
-      </div>
-      <div class="params" id="paramsGrid"></div>
-      <div class="checks">
-        <span id="paramsChecks"></span>
-      </div>
-    </section>
-    </div>
-    <section class="card" id="niveis">
-      <div class="section-head">
-        <div>
-          <div class="section-title">NÍVEIS DO INDICADOR — CHARRAL FRAJOLA</div>
-        </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <label style="color:var(--muted);font-weight:700">Ajuste F10
-            <input class="ajuste-input" id="ajusteF10" type="number" min="0" step="1" value="24">
-          </label>
-          <button class="btn" id="voiceTouchBtn">🔇 Voz de toque desligada</button>
-        </div>
-      </div>
-      <div style="display:flex;gap:34px;flex-wrap:wrap;align-items:baseline;margin-top:12px">
-        <span>Preço estimado WDO <span class="price-now" id="priceNow">—</span></span>
-        <span class="sub" style="margin:0" id="priceDetail">coletando preço…</span>
-      </div>
-      <div class="extremos-mini" id="extremosMini">Extremos (D-1): carregando…</div>
-      <details class="levels-detail">
-        <summary>Níveis detalhados — paridade, extremos e VTC (também como linhas no gráfico)</summary>
-        <div class="levels" id="levelsGrid"></div>
-        <div class="risk" id="levelsNote"></div>
-        <div class="risk" id="touchLog"></div>
-      </details>
-    </section>
-    </div>
-    <section class="card" id="preOpenCard" style="display:none;border-color:var(--gold)">
-      <div class="section-head">
-        <div class="section-title">RESUMO DE PRÉ-ABERTURA</div>
-        <button class="btn" id="speakPreOpen">🔊 Ouvir resumo</button>
-      </div>
-      <pre class="preopen" id="preOpenText"></pre>
-    </section>
-
-    <!-- v2.2: parâmetros movidos para dentro de .v2-top, sob o card de viés -->
-
-
-    <div class="v2-main">
-    <section class="card" id="grafico">
-      <div class="section-head">
-        <div>
-          <div class="section-title">GRÁFICO WDO ESTIMADO AO VIVO</div>
-          <p class="sub" style="margin:4px 0 0">Velas do preço estimado (spot ao vivo + basis), atualizadas a cada 15 segundos, com paridade, extremos e VTC plotados. Faixas sombreadas são zonas de confluência. Arraste para navegar, roda do mouse ou pinça para zoom, clique duplo para voltar.</p>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button class="btn candle-tf" data-tf="1">1m</button>
-          <button class="btn candle-tf" data-tf="5">5m</button>
-          <button class="btn candle-tf" data-tf="15">15m</button>
-          <span style="width:10px"></span>
-          <button class="btn chart-window" data-window="60">1h</button>
-          <button class="btn chart-window" data-window="180">3h</button>
-          <button class="btn chart-window" data-window="0">Pregão</button>
-        </div>
-      </div>
-      <div id="chartOhlc" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
-      <div id="priceChart" style="width:100%;height:300px;margin-top:6px"><div id="chartLoading" class="chart-loading" role="status"><span class="spin">◌</span> Carregando gráfico… coletando cotações do pregão</div></div>
-    </section>
-    <div class="v2-side">
-
-    <section class="card" id="confluencias">
-      <div class="section-title">CONFLUÊNCIAS AGRUPADAS</div>
-      <p class="sub" style="margin:4px 0 0">Toque no grupo para expandir os sinais. Peso e contribuição de cada sinal no score.</p>
-      <div class="groups" id="groupsGrid"></div>
-    </section>
-    <section class="card" id="panorama">
-      <div class="section-title">PANORAMA GLOBAL</div>
-      <div class="pano-grid" id="panoramaGrid"></div>
-      <div class="pano-btns">
-        <button class="btn mini-btn" id="spBtn" aria-expanded="false">↗ SP Futuro ▾</button>
-        <button class="btn mini-btn" id="nqBtn" aria-expanded="false">↗ Nasdaq ▾</button>
-      </div>
-      <div class="pano-detail" id="spDetail" hidden></div>
-      <div class="pano-detail" id="nqDetail" hidden></div>
-    </section>
-    <section class="card" id="noticias">
-      <div class="section-title">NOTÍCIAS RELEVANTES</div>
-      <div class="noticia-item" id="noticiaItem">Carregando notícias…</div>
-    </section>
-    </div>
-    </div>
-
-    <details class="card" id="extremos">
-      <summary><span class="section-title">EXTREMOS DO DIA ANTERIOR — detalhes</span> <span class="sub" id="extremosSub" style="margin:0 0 0 10px">Máxima e mínima do pregão anterior com afastamentos de 7, 11 e 14,5 pontos. Alerta somente no toque.</span></summary>
-      <div class="levels" id="extremosGrid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:12px"></div>
-    </details>
-    <details class="card" id="vtc">
-      <summary><span class="section-title">VTC — VOLATILIDADE PÓS-PTAX — detalhes</span> <span class="sub" id="vtcSub" style="margin:0 0 0 10px">Fecha às 10:15 BRT com a primeira PTAX do BCB. Alerta só quando o nível conflui com paridade ou extremos — sem ruído.</span></summary>
-      <div class="levels" id="vtcGrid" style="margin-top:12px"></div>
-    </details>
-
-    <section class="card" id="ptaxCard">
-      <div class="section-title">PTAX — DÓLAR OFICIAL BCB</div>
-      <div class="pano-grid" id="ptaxGrid"></div>
-      <div class="risk" id="ptaxNote">Fecha às 10:15 BRT com a primeira PTAX do BCB.</div>
-    </section>
-
-    <section class="card" id="agendaCard">
-      <div class="section-title">AGENDA DO DIA — O QUE PODE ABALAR O DÓLAR · ALERTA 15 MIN ANTES</div>
-      <div id="agendaBase" class="sub" style="margin:4px 0"></div>
-      <div id="jurosBrasil" style="margin:8px 0"></div>
-      <div class="agenda-big" id="agendaBig">Carregando agenda…</div>
-      <div id="agendaList"></div>
-    </section>
-
-
-    <section class="card" id="configuracoes">
-      <button class="section-title config-toggle" id="cfgToggle" aria-expanded="false">CONFIGURAÇÕES ▸</button>
-      <div id="cfgWrap" hidden>
-      <p class="sub" style="margin:4px 0 0">Destino dos alertas e quais avisos o sistema envia. Vale para toque, aproximação, notícia 3 estrelas e pré-abertura, mesmo com o navegador fechado.</p>
-      <div class="config-box" id="cfgLock" style="max-width:460px;margin-top:14px">
-        <b>Área protegida</b>
-        <label>Login
-          <input class="config-input" id="cfgLoginUser" type="text" autocomplete="username">
-        </label>
-        <label>Senha
-          <input class="config-input" id="cfgLoginPass" type="password" autocomplete="current-password">
-        </label>
-        <button class="copy-all" id="cfgUnlock" style="margin:12px 0 0">Entrar nas configurações</button>
-        <div class="risk" id="cfgLockStatus"></div>
-      </div>
-      <div class="config-grid" id="cfgForm" style="display:none">
-        <div class="config-box">
-          <b>WhatsApp dos alertas</b>
-          <label>API de envio do WhatsApp
-            <input class="config-input" id="cfgApiUrl" type="password" autocomplete="off" placeholder="https://...">
-          </label>
-          <label><input type="checkbox" id="cfgShowApi"> Mostrar API</label>
-          <label>Número (com DDI e DDD) ou ID do grupo
-            <input class="config-input" id="cfgDestination" type="text" autocomplete="off">
-          </label>
-          <label><input type="checkbox" id="cfgWhatsappEnabled"> Enviar alertas para o WhatsApp</label>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
-            <button class="copy-all" id="cfgSave" style="margin:0">Salvar configurações</button>
-            <button class="btn" id="cfgTest">Enviar mensagem de teste</button>
-          </div>
-          <div class="risk" id="cfgStatus"></div>
-        </div>
-        <div class="config-box">
-          <b>Quais alertas enviar</b>
-          <label><input type="checkbox" id="cfgAlertTouch"> Toque em nível (máxima, mínima, preço justo)</label>
-          <label><input type="checkbox" id="cfgAlertApproach"> Aproximação de nível</label>
-          <label><input type="checkbox" id="cfgAlertNews"> Notícia 3 estrelas (15 e 5 min antes)</label>
-          <label><input type="checkbox" id="cfgAlertPreOpen"> Resumo de pré-abertura às 08:56</label>
-          <b style="display:block;margin-top:18px">VTC</b>
-          <label>Stress (pontos)
-            <input class="config-input" id="cfgVtcStress" type="number" step="0.5">
-          </label>
-          <label>Delta baixa vol (%)
-            <input class="config-input" id="cfgVtcDeltaBaixa" type="number" step="0.01">
-          </label>
-          <label>Delta alta vol (%)
-            <input class="config-input" id="cfgVtcDeltaAlta" type="number" step="0.01">
-          </label>
-          <label>FRP0 manual (opcional — vazio usa o estimado)
-            <input class="config-input" id="cfgVtcFrp0" type="number" step="0.1" placeholder="ex.: 22.5">
-          </label>
-          <label>Distância do alerta de aproximação (pontos)
-            <input class="config-input" id="cfgApproachDistance" type="number" min="1" max="50" step="1">
-          </label>
-        </div>
-      </div>
-      </div>
-    </section>
-
-    <footer id="footer">Charral · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema</footer>
-  </main>
-</div>
-
-<script>
-const $ = id => document.getElementById(id);
-let lastAlertKey = null, soundOn = false, paramsData = null, lastState = null;
-let voiceTouchOn = localStorage.getItem("charralVoiceTouch") === "1";
-let levelAlerts = JSON.parse(localStorage.getItem("charralLevelAlerts") ||
-  '{"maxima":true,"minima":true,"precoJusto":true,"abertura":false}');
-let ajusteF10 = Number(localStorage.getItem("charralAjusteF10") || 24);
-let lastPrice = null;
-const openGroups = new Set();
-const touchState = {};
-
-function fmt(v, dec=2){
-  if(v === null || v === undefined) return "---";
-  return Number(v).toLocaleString("pt-BR",{minimumFractionDigits:dec,maximumFractionDigits:dec});
-}
-function copyText(text, btn){
-  navigator.clipboard.writeText(text).then(()=>{
-    const old = btn.textContent; btn.textContent = "✓ Copiado";
-    setTimeout(()=>btn.textContent = old, 1400);
-  });
-}
-function beep(){
-  if(!soundOn) return;
-  try{
-    const ctx = new (window.AudioContext||window.webkitAudioContext)();
-    [880,880,1174].forEach((f,i)=>{
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
-      g.gain.value = 0.12;
-      o.start(ctx.currentTime + i*0.22); o.stop(ctx.currentTime + i*0.22 + 0.18);
-    });
-  }catch(e){}
-}
-$("soundBtn").onclick = async () => {
-  soundOn = !soundOn;
-  $("soundBtn").textContent = soundOn ? "🔔 Alertas ligados" : "🔔 Alertas";
-  if(soundOn && "Notification" in window) Notification.requestPermission();
-  if(soundOn) beep();
-};
-$("bcbBtn").onclick = async () => {
-  const active = $("bcbBtn").dataset.active !== "1";
-  await fetch("/api/bcb-flag",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({active})});
-  load();
-};
-
-function renderBias(b, agenda){
-  const card = $("biasCard");
-  if(!b){ return; }
-  let label = b.label, cls = b.level > 0 ? "pos" : (b.level < 0 ? "neg" : "neu");
-  if(b.bcbFlag){ label = "VIÉS SUSPENSO — BCB ATUOU"; cls = "neu"; }
-  else if(agenda && agenda.alert && agenda.alert.level !== "ambar"){
-    label = "VIÉS SUSPENSO — NOTÍCIA"; cls = "neu";
-  }
-  card.className = "bias-inner " + cls;
-  $("biasLabel").textContent = label;
-  $("biasScore").textContent = (b.score > 0 ? "+" : "") + b.score + " / 100";
-  $("biasMarker").style.left = ((b.score + 100) / 2) + "%";
-  $("biasMeta").textContent =
-    `Concordância entre grupos: ${b.concordance}% · dados frescos: ${b.freshPct}% do peso` +
-    (agenda && agenda.ptaxCaution ? " · janela PTAX (cautela)" : "");
-  $("favorTitle").textContent = b.score >= 0 ? "A favor da compra:" : "A favor da venda:";
-  $("favorList").textContent = b.favor.length ? b.favor.join(" · ") : "—";
-  $("againstList").textContent = b.against.length ? b.against.join(" · ") : "—";
-
-  const pair = b.pairEuropeMxn;
-  if(pair){
-    const arrow = v => v > 0 ? "▲" : (v < 0 ? "▼" : "■");
-    const cls = v => v > 0 ? "up" : (v < 0 ? "down" : "");
-    const euWord = pair.europeChange > 0 ? "Comprada" : (pair.europeChange < 0 ? "Vendida" : "Neutra");
-    const mxWord = pair.mxnChange < 0 ? "Vendido" : (pair.mxnChange > 0 ? "Comprado" : "Neutro");
-    $("pairCard").innerHTML = `
-    <div class="pair-card ${pair.state}">
-      <div class="pair-row">
-        <div class="pair-side"><span class="pair-side-name">Europa</span><b class="${cls(pair.europeChange)}">${arrow(pair.europeChange)} ${pair.europeChange > 0 ? "+" : ""}${fmt(pair.europeChange)}%</b><span class="pair-side-word ${cls(pair.europeChange)}">${euWord}</span></div>
-        <div class="pair-mid"><span class="pair-mid-label">${pair.label}</span><span class="pair-mid-score">par ${pair.score > 0 ? "+" : ""}${pair.score} / 100</span></div>
-        <div class="pair-side right"><span class="pair-side-name">México</span><b class="${cls(pair.mxnChange)}">${arrow(pair.mxnChange)} ${pair.mxnChange > 0 ? "+" : ""}${fmt(pair.mxnChange)}%</b><span class="pair-side-word ${cls(pair.mxnChange)}">${mxWord}</span></div>
-      </div>
-      ${pair.europeActive ? "" : `<div style="color:var(--muted);font-size:13px">Europa fechada — leitura do par encerrada por hoje</div>`}
-      <div class="pair-explain">${pair.explain}</div>
-    </div>`;
-  }
-  const groups = {};
-  b.signals.forEach(s => { (groups[s.group] = groups[s.group] || []).push(s); });
-  const gscore = {};
-  (b.groups||[]).forEach(g => gscore[g.name] = g.score);
-  const GROUP_ORDER = ["Emergentes","Commodities","Câmbio global","Juros EUA","Risco"];
-  const ordered = Object.entries(groups).sort((a,c) => {
-    const ia = GROUP_ORDER.indexOf(a[0]), ic = GROUP_ORDER.indexOf(c[0]);
-    return (ia < 0 ? 99 : ia) - (ic < 0 ? 99 : ic);
-  });
-  $("groupsGrid").innerHTML = ordered.map(([g, rows]) => {
-    const gs = gscore[g] ?? 0;
-    const nBuy = rows.filter(s => s.contribution > 0.05).length;
-    const nSell = rows.filter(s => s.contribution < -0.05).length;
-    const maj = nSell > nBuy ? "baixa" : (nBuy > nSell ? "alta" : "misto");
-    const summary = nSell === nBuy ? `${g} — ${nSell} vs ${nBuy} · misto`
-      : `${g} — ${Math.max(nSell,nBuy)} vs ${Math.min(nSell,nBuy)} ${maj}`;
-    const biasTag = gs >= 15 ? `<span class="bias-tag alta">VIÉS DE ALTA</span>`
-      : gs <= -15 ? `<span class="bias-tag baixa">VIÉS DE BAIXA</span>`
-      : `<span class="bias-tag neutro">NEUTRO</span>`;
-    const open = openGroups.has(g);
-    return `
-    <div class="group">
-      <h3 class="group-sum" data-group="${g}" role="button" tabindex="0"><span class="group-chevron">${open ? "▾" : "▸"}</span>${summary}${biasTag}<span class="gscore">grupo ${gs > 0 ? "+" : ""}${gs}</span></h3>
-      <div class="group-detail" ${open ? "" : "hidden"}>
-    ${rows.map(s => {
-      const chg = s.change === null ? "—" :
-        ((s.kind === "bp" || s.kind === "futbp") ? `${s.change > 0 ? "+" : ""}${fmt(s.change,0)} bp`
-                         : `${s.change > 0 ? "+" : ""}${fmt(s.change)}%`);
-      const clsChg = s.change > 0 ? "up" : (s.change < 0 ? "down" : "");
-      const tag = (s.stale && s.ageMin !== null && s.ageMin > 180) ? `<span class="tag flat">dado velho · fora do score</span>`
-        : !s.active ? `<span class="tag flat">fora do horário</span>`
-        : s.contribution > 0.05 ? `<span class="tag buy">pressão de compra</span>`
-        : s.contribution < -0.05 ? `<span class="tag sell">pressão de venda</span>`
-        : `<span class="tag flat">neutro</span>`;
-      return `<div class="signal ${s.stale ? "stale" : ""}">
-        <span>${s.name} <small style="color:var(--muted)">peso ${s.weight}</small></span>
-        <span class="chg ${clsChg}">${chg}</span>${tag}</div>`;
-    }).join("")}</div></div>`;
-  }).join("");
-  document.querySelectorAll(".group-sum").forEach(h => {
-    h.onclick = () => {
-      const g = h.dataset.group;
-      if(openGroups.has(g)) openGroups.delete(g); else openGroups.add(g);
-      if(lastState && lastState.bias) renderBias(lastState.bias, lastState.agenda);
-    };
-  });
-}
-function formatParamValue(i, p){
-  if(i.value === null || (i.key === "DXY0855" && !p.dxyFinal)) return "";
-  if(i.key === "DXY0855") return fmt(i.value,2) + "%";
-  if(i.key === "TaxaDI") return (Math.trunc(Number(i.value) * 1000) / 1000).toFixed(3).replace(".",",") + "%";
-  if(i.key === "USDComercial") return String(Math.trunc(Number(i.value)));
-  return String(Math.round(i.value));
-}
-
-function renderParams(p){
-  if(!p) return;
-  paramsData = p;
-  $("paramsDates").textContent = `Fechamento ${p.diaReferencia} → Operação ${p.diaOperacao}`;
-  const badge = $("paramsBadge");
-  badge.textContent = "BASE COLETADA " + p.atualizadoEm;
-  $("paramsGrid").innerHTML = p.items.map((i, idx) => `
-    <div class="param">
-      <button class="copy-ic" title="Copiar ${i.key}" data-copy="${formatParamValue(i,p)}">⧉</button>
-      <div class="name">${idx+1} · ${i.key}${i.badge ? `<br><span class="badge ${i.badge!=="REAL 08:55"?"proxy":""}">${i.badge}</span>` : ""}</div>
-      <div class="value">${i.value === null ? "---" : formatParamValue(i,p)}</div>
-      <div class="src">${i.unit} · ${i.source}${i.key==="DXY0855" && !p.dxyFinal ? `<br>de ${p.dxyAnteriorData || "—"} · atualiza em <b id="dxyCountdown">…</b>` : ""}</div>
-    </div>`).join("");  document.querySelectorAll("[data-copy]").forEach(btn =>
-    btn.onclick = () => copyText(btn.dataset.copy, btn));
-  $("paramsChecks").innerHTML = (p.checks||[]).map(c => "✓ " + c).join("&nbsp;&nbsp;&nbsp;");
-}
-
-function renderAgenda(a){
-  const card = $("agendaCard"), pill = $("nextEventPill");
-  if(!a){ return; }
-  card.className = "card" + (a.alert ? " " + (a.alert.level === "ambar" ? "amber" : "red") : "");
-  if(a.alert){
-    const ev = a.alert.event;
-    $("agendaBig").textContent =
-      `⚠ ${ev.title} (${ev.country}) — 3 estrelas — ${ev.minutesTo > 0 ? "em " + ev.minutesTo + " min" : "agora"} — ${a.alert.text}`;
-    const key = ev.title + ev.timeUtc + a.alert.level;
-    if(key !== lastAlertKey){
-      lastAlertKey = key; beep();
-      if(soundOn && "Notification" in window && Notification.permission === "granted")
-        new Notification("Charral — alerta de notícia", {body: $("agendaBig").textContent});
-    }
-  } else if(a.nextTierA){
-    const ev = a.nextTierA;
-    const h = Math.floor(ev.minutesTo/60), m = ev.minutesTo % 60;
-    $("agendaBig").textContent =
-      `Próximo evento 3 estrelas: ${ev.title} (${ev.country}) às ${ev.timeBrt} BRT — em ${h}h${String(m).padStart(2,"0")}min`;
-  } else {
-    $("agendaBig").textContent = a.verified
-      ? "Nenhum evento Tier A restante no calendário."
-      : "⚠ Agenda não verificada hoje — confira os eventos manualmente.";
-  }
-  if(a.nextTierA && a.nextTierA.minutesTo >= 0){
-    pill.style.display = "";
-    pill.className = "pill " + (a.nextTierA.minutesTo <= 15 ? "red" : "amber");
-    const mt = a.nextTierA.minutesTo;
-    const when = mt >= 1440 ? `${Math.floor(mt/1440)}d ${Math.floor(mt%1440/60)}h`
-      : mt >= 60 ? `${Math.floor(mt/60)}h${String(mt%60).padStart(2,"0")}min`
-      : `${mt} min`;
-    pill.textContent = `PRÓXIMO EVENTO 3 ESTRELAS EM ${when}`;
-  } else pill.style.display = "none";
-
-  $("agendaBase").textContent = a.baseDoDia || "";
-  const jb = a.jurosBrasil;
-  $("jurosBrasil").innerHTML = jb && jb.ok ? `
-    <div class="event" style="border-left:3px solid var(--green);padding-left:8px">
-      <span><b>JUROS BRASIL</b> · Selic meta <b>${String(jb.selicMeta).replace(".",",")}%</b>
-      ${jb.cdiAnual ? `· CDI <b>${String(jb.cdiAnual).replace(".",",")}% a.a.</b>` : ""}
-      ${jb.focusSelicProxima ? `· Focus próxima reunião (${jb.focusSelicProxima.reuniao}): <b>${String(jb.focusSelicProxima.mediana).replace(".",",")}%</b>` : ""}
-      ${jb.focusIpca ? `· Focus IPCA ${jb.focusIpca.ano}: <b>${String(jb.focusIpca.mediana).replace(".",",")}%</b>` : ""}
-      ${jb.focusCambio ? `· Focus câmbio ${jb.focusCambio.ano}: <b>R$ ${String(jb.focusCambio.mediana).replace(".",",")}</b>` : ""}
-      </span>
-      <span style="color:var(--muted)">${jb.leitura||""} Fonte: ${jb.fonte}.</span>
-    </div>` : `<div class="event">Juros Brasil: fonte BCB sem resposta agora.</div>`;
-  const corVies = {verde:"var(--green)",vermelho:"var(--red)",ambar:"var(--amber)"};
-  const lista = (a.eventosHoje && a.eventosHoje.length ? a.eventosHoje : (a.events||[]).slice(0,8));
-  $("agendaList").innerHTML = lista.map(ev => `
-    <div class="event">
-      <span class="when">${ev.timeBrt} BRT</span>
-      <span class="stars">${"★".repeat(ev.estrelas|| (ev.tierA?3:2))}</span>
-      <span style="color:${corVies[ev.cor]||"var(--amber)"};font-weight:900" title="${ev.regra||""}">${ev.icone||"◆"} ${ev.rotulo||"depende do dado"}</span>
-      <span><b>${ev.country}</b> ${ev.title}</span>
-      <span style="color:var(--muted)">forecast ${ev.forecast} · anterior ${ev.previous} · atual ${ev.actual} · ${ev.regra||""}</span>
-    </div>`).join("") ||
-    `<div class="event">Sem eventos relevantes na janela.</div>`;
-}
-
-
-const LEVEL_DEFS = [
-  {key:"maxima", name:"MÁXIMA · MaxDol", phrase:"Toque na máxima"},
-  {key:"abertura", name:"ABERTURA · AberturaDol", phrase:"Toque na abertura"},
-  {key:"precoJusto", name:"PREÇO JUSTO · P/Justo-Dol", phrase:"Toque no preço justo"},
-  {key:"minima", name:"MÍNIMA · MinDol", phrase:"Toque na mínima"},
-];
-
-function adjustedLevels(levels){
-  if(!levels) return null;
-  const delta = ajusteF10 - (levels.ajusteF10 ?? 24);
-  return {
-    ...levels,
-    maxima: levels.maxima === null ? null : levels.maxima + delta,
-    minima: levels.minima === null ? null : levels.minima - delta,
-  };
-}
-
-function pickMalePtBrVoice(){
-  const voices = speechSynthesis.getVoices();
-  const ptBr = voices.filter(v =>
-    v.lang && v.lang.toLowerCase().replace("_", "-").startsWith("pt-br"));
-  const pt = voices.filter(v =>
-    v.lang && v.lang.toLowerCase().startsWith("pt"));
-  const maleNames = ["daniel", "antônio", "antonio", "ricardo", "felipe",
-    "jorge", "joão", "joao", "carlos", "paulo", "male", "masculin"];
-  const femaleNames = ["maria", "francisca", "luciana", "camila",
-    "vitória", "vitoria", "fernanda", "female", "feminin", "zira"];
-  const isMale = v => maleNames.some(n => v.name.toLowerCase().includes(n));
-  const isFemale = v => femaleNames.some(n => v.name.toLowerCase().includes(n));
-  return ptBr.find(isMale)
-      || pt.find(isMale)
-      || ptBr.find(v => !isFemale(v))
-      || pt.find(v => !isFemale(v))
-      || ptBr[0] || pt[0] || null;
-}
-if("speechSynthesis" in window){
-  speechSynthesis.getVoices();
-  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
-}
-function speak(text, tentativa){
-  if(!("speechSynthesis" in window)) return;
-  const voice = pickMalePtBrVoice();
-  if(!voice){
-    // Sem voz em português carregada (comum no celular ao abrir):
-    // espera as vozes chegarem e tenta de novo. Nunca fala em inglês.
-    if((tentativa || 0) < 6){
-      setTimeout(() => speak(text, (tentativa || 0) + 1), 600);
-    }
-    return;
-  }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = "pt-BR";
-  u.rate = 0.98;
-  u.pitch = 0.72;
-  u.voice = voice;
-  speechSynthesis.speak(u);
-}
-
-function updateVoiceBtn(){
-  $("voiceTouchBtn").textContent = voiceTouchOn
-    ? "🔊 Voz de toque ligada" : "🔇 Voz de toque desligada";
-}
-$("voiceTouchBtn").onclick = () => {
-  voiceTouchOn = !voiceTouchOn;
-  localStorage.setItem("charralVoiceTouch", voiceTouchOn ? "1" : "0");
-  updateVoiceBtn();
-  if(voiceTouchOn) speak("Alertas de toque ativados. Voz masculina em português do Brasil.");
-};
-updateVoiceBtn();
-$("ajusteF10").value = ajusteF10;
-$("ajusteF10").onchange = e => {
-  ajusteF10 = Math.max(0, Number(e.target.value) || 0);
-  localStorage.setItem("charralAjusteF10", String(ajusteF10));
-  if(lastState) renderLevels(lastState.price, lastState.levels, lastState.bias);
-};
-
-function renderLevels(price, rawLevels, bias){
-  const levels = adjustedLevels(rawLevels);
-  const now = price && price.estimadoWdo;
-  $("priceNow").textContent = now ? Math.round(now) : "—";
-  if(price){
-    const mesa = price.mesa;
-    $("priceDetail").textContent =
-      `spot ${price.spot ?? "—"} + basis ${price.basis ?? "—"} pts · atualizado ${price.atualizadoEm}` +
-      (mesa && mesa.preco ? ` · ${mesa.simbolo} B3 ${mesa.preco} (${mesa.atraso})` : "");
-  }
-  if(!levels){
-    $("levelsGrid").innerHTML = "";
-    $("levelsNote").textContent = "Aguardando parâmetros para calcular os níveis.";
-    return;
-  }
-  $("levelsGrid").innerHTML = LEVEL_DEFS.map(def => {
-    const value = levels[def.key];
-    const dist = (now && value !== null) ? Math.round(now - value) : null;
-    const distText = value === null ? "aguardando DXY 08:55"
-      : dist === null ? "sem preço"
-      : dist === 0 ? "preço no nível"
-      : dist > 0 ? `${dist} pts acima do nível`
-      : `${Math.abs(dist)} pts abaixo do nível`;
-    const on = !!levelAlerts[def.key];
-    const bs = (bias && bias.score) || 0;
-    let ctx = ["neutro", "contexto neutro"];
-    if(def.key === "maxima" && bs <= -25) ctx = ["favor", "a favor da reversão"];
-    else if(def.key === "maxima" && bs >= 25) ctx = ["contra", "contra — cautela, rompimento"];
-    else if(def.key === "minima" && bs >= 25) ctx = ["favor", "a favor da reversão"];
-    else if(def.key === "minima" && bs <= -25) ctx = ["contra", "contra — cautela, rompimento"];
-    return `<div class="level ${def.key}" id="level-${def.key}">
-      <div class="lname">${def.name}</div>
-      <div class="lvalue">${value === null ? "---" : fmt(value,1)}</div>
-      <div class="ldist">${distText}</div>
-      <span class="context ${ctx[0]}">${ctx[1]}</span>
-      <button class="bell ${on ? "on" : ""}" data-level="${def.key}">
-        ${on ? "🔔 alerta de toque ligado" : "🔕 alerta de toque desligado"}</button>
-    </div>`;
-  }).join("");
-  document.querySelectorAll("[data-level]").forEach(btn => {
-    btn.onclick = () => {
-      const key = btn.dataset.level;
-      levelAlerts[key] = !levelAlerts[key];
-      localStorage.setItem("charralLevelAlerts", JSON.stringify(levelAlerts));
-      if(lastState) renderLevels(lastState.price, lastState.levels, lastState.bias);
-    };
-  });
-  $("levelsNote").textContent = levels.provisorio
-    ? "Níveis PROVISÓRIOS com o DXY do último pregão, como na planilha — máxima, abertura e mínima fecham às 08:55 BRT com o DXY0855 real. Preço estimado = spot ao vivo + basis (DOLAnterior − USDComercial); o Profit Pro é a referência oficial do toque."
-    : "Níveis fixos do pregão, mesmas fórmulas do indicador e da planilha. Preço estimado = spot ao vivo + basis (DOLAnterior − USDComercial); o Profit Pro é a referência oficial do toque.";
-}
-
-function checkTouch(price, rawLevels){
-  const levels = adjustedLevels(rawLevels);
-  const now = price && price.estimadoWdo;
-  if(!levels || !now) return;
-  // Regra: alerta de toque só em nível FINAL. Provisório (DXY do
-  // último pregão) nunca fala/notifica — espelha o servidor.
-  if(levels.provisorio){ lastPrice = now; return; }
-  LEVEL_DEFS.forEach(def => {
-    const value = levels[def.key];
-    if(value === null) return;
-    const st = touchState[def.key] || (touchState[def.key] = {armed:true, approachArmed:true, last:0, lastApproach:0});
-    const dist = Math.abs(now - value);
-    if(dist > 10) st.armed = true;
-    const approachDist = (lastState && lastState.config && lastState.config.approachDistance) || 5;
-    if(dist > approachDist + 5) st.approachArmed = true;
-    const crossed = lastPrice !== null &&
-      ((lastPrice < value && now >= value) || (lastPrice > value && now <= value));
-    const touching = dist <= 2 || crossed;
-    if(touching && st.armed && levelAlerts[def.key] &&
-       Date.now() - st.last > 5 * 60 * 1000){
-      st.armed = false;
-      st.last = Date.now();
-      const card = $("level-" + def.key);
-      if(card){ card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
-      const time = new Date().toLocaleTimeString("pt-BR");
-      $("touchLog").textContent = `Último toque: ${def.phrase}${levels.provisorio ? " (nível provisório)" : ""} às ${time} (preço estimado ${Math.round(now)}, nível ${fmt(value,1)}). Aguarde o gatilho no Profit Pro.`;
-      st.approachArmed = false;
-      buzz();
-      if(voiceTouchOn) speak(def.phrase);
-      if(soundOn && "Notification" in window && Notification.permission === "granted")
-        new Notification("Charral — toque em nível", {body: def.phrase});
-    }
-  });
-  lastPrice = now;
-}
-
-function renderPanorama(s){
-  const grid = $("panoramaGrid");
-  if(!grid || !s.bias || !s.bias.signals) return;
-  const sig = {};
-  s.bias.signals.forEach(x => sig[x.name] = x);
-  const chgPct = x => x && x.change !== null && x.change !== undefined
-    ? `${x.change > 0 ? "+" : ""}${fmt(x.change)}%` : "—";
-  const chgBp = x => x && x.change !== null && x.change !== undefined
-    ? `${x.change > 0 ? "+" : ""}${fmt(x.change,0)} bp` : "—";
-  const jb = s.agenda && s.agenda.jurosBrasil;
-  const nx = s.agenda && s.agenda.nextTierA;
-  const evs = (s.agenda && s.agenda.eventosHoje) || [];
-  const tierA = evs.filter(e => e.tierA).length;
-  grid.innerHTML = `
-    <div class="pano-item"><b>Câmbio Global</b><span>EUR/USD ${chgPct(sig["EUR/USD"])} · USD/JPY ${chgPct(sig["USD/JPY"])} · DXY ${chgPct(sig["DXY"])}</span></div>
-    <div class="pano-item"><b>Taxa de Juros EUA</b><span>ZF 5a ${chgBp(sig["Juros EUA 5 anos (ZF)"])} · ZN 10a ${chgBp(sig["Juros EUA 10 anos (ZN)"])}</span></div>
-    <div class="pano-item"><b>Taxa de Juros BR</b><span>${jb && jb.ok ? `Selic ${String(jb.selicMeta).replace(".",",")}% · CDI ${String(jb.cdiAnual).replace(".",",")}% · Focus IPCA ${String(jb.focusIpca ? jb.focusIpca.mediana : "—").replace(".",",")}%` : "BCB sem resposta agora"}</span></div>
-`;
-  const ni = $("noticiaItem");
-  if(ni) ni.innerHTML = nx ? `<b>${nx.title} (${nx.country})</b> · ${nx.timeBrt} BRT · prev. ${nx.forecast} / ant. ${nx.previous}` : (tierA ? `<b>${tierA} eventos 3 estrelas hoje</b>` : "sem evento 3 estrelas hoje");
-  const sp = sig["S&P Futuro"], nq = sig["Nasdaq Futuro"];
-  const det = (x, nome) => x
-    ? `<b>${nome}</b> · variação ${chgPct(x)} · peso ${x.weight} · ${x.contribution > 0.05 ? "pressão de compra no dólar" : x.contribution < -0.05 ? "pressão de venda no dólar" : "neutro no score"}${x.stale ? " · dado velho" : ""}`
-    : `${nome}: sem dado agora`;
-  $("spDetail").innerHTML = det(sp, "S&P Futuro (ES)");
-  $("nqDetail").innerHTML = det(nq, "Nasdaq Futuro (NQ)");
-}
-$("spBtn").onclick = () => {
-  const d = $("spDetail"); d.hidden = !d.hidden;
-  $("spBtn").setAttribute("aria-expanded", String(!d.hidden));
-};
-$("nqBtn").onclick = () => {
-  const d = $("nqDetail"); d.hidden = !d.hidden;
-  $("nqBtn").setAttribute("aria-expanded", String(!d.hidden));
-};
-
-async function load(){
-  try{
-    const r = await fetch("/api/state");
-    const s = await r.json();
-    $("clock").textContent = s.nowBrt;
-    $("connPill").innerHTML = s.quotesError
-      ? `<span class="dot" style="background:var(--amber)"></span>COLETA COM FALHA`
-      : `<span class="dot"></span>DADOS CONECTADOS`;
-    $("bcbBtn").dataset.active = s.bcbFlag && s.bcbFlag.active ? "1" : "0";
-    $("bcbBtn").textContent = s.bcbFlag && s.bcbFlag.active
-      ? `BCB atuou (${s.bcbFlag.since}) — retomar` : "BCB atuou";
-    renderBias(s.bias, s.agenda);
-    lastState = s;
-    renderParams(s.params);
-    renderLevels(s.price, s.levels, s.bias);
-    checkTouch(s.price, s.levels);
-    renderExtremosVtc(s);
-    renderPtax(s);
-    checkExtraTouch(s);
-    renderAgenda(s.agenda);
-    renderPanorama(s);
-    renderPreOpen(s.preOpen);
-    updateMobileSummary(s);
-    drawPriceChart(s);
-    $("footer").textContent =
-      `Charral · atualizado ${s.updatedAt || "—"} · score −100 vendido .. +100 comprado · pesos em calibração com o log do sistema`;
-  }catch(e){
-    $("connPill").innerHTML = `<span class="dot" style="background:var(--red)"></span>SEM CONEXÃO COM O SERVIDOR`;
-  }
-}
-
-
-const EXTRA_DEFS = [
-  {key:"ext1Sup", name:"EXT1 SUP −7", phrase:"Toque no extremo um superior", color:"#c084fc"},
-  {key:"ext2Sup", name:"EXT2 SUP +11", phrase:"Toque no extremo dois superior", color:"#c084fc"},
-  {key:"ext3Sup", name:"EXT3 SUP +14,5", phrase:"Toque no extremo três superior", color:"#c084fc"},
-  {key:"ext1Inf", name:"EXT1 INF +7", phrase:"Toque no extremo um inferior", color:"#60a5fa"},
-  {key:"ext2Inf", name:"EXT2 INF −11", phrase:"Toque no extremo dois inferior", color:"#60a5fa"},
-  {key:"ext3Inf", name:"EXT3 INF −14,5", phrase:"Toque no extremo três inferior", color:"#60a5fa"},
-  {key:"vtcResAlta", name:"VTC RES ALTA", phrase:"Toque na resistência alta do VTC", color:"#ef4444"},
-  {key:"vtcResBaixa", name:"VTC RES BAIXA", phrase:"Toque na resistência baixa do VTC", color:"#fb923c"},
-  {key:"vtcSupBaixa", name:"VTC SUP BAIXA", phrase:"Toque no suporte baixo do VTC", color:"#38bdf8"},
-  {key:"vtcSupAlta", name:"VTC SUP ALTA", phrase:"Toque no suporte alto do VTC", color:"#3b82f6"},
-];
-
-function extraCard(def, value, price, item){
-  const dist = (price && price.estimadoWdo && value !== null)
-    ? price.estimadoWdo - value : null;
-  const distText = dist === null ? "aguardando preço" :
-    dist >= 0 ? `${fmt(dist,0)} pts acima do nível` : `${fmt(-dist,0)} pts abaixo do nível`;
-  const conf = item && item.confluence >= 2
-    ? `<span class="context favor">🔥 confluência: ${item.confluenceGroups.join(" + ")}</span>`
-    : `<span class="context neutro">isolado</span>`;
-  return `<div class="level" id="level-${def.key}" style="border-top-color:${def.color}">
-    <div class="lname">${def.name}</div>
-    <div class="lvalue">${value === null ? "---" : fmt(value,1)}</div>
-    <div class="ldist">${distText}</div>
-    ${conf}
-  </div>`;
-}
-
-function renderExtremosVtc(s){
-  const byKey = {};
-  (s.levelsAll || []).forEach(i => byKey[i.key] = i);
-  const ext = s.extremos;
-  if(ext){
-    $("extremosSub").textContent =
-      `Pregão anterior ${ext.referencia || ""} · mini dólar (WDO): máxima ${fmt(ext.maximaAnterior,1)} · mínima ${fmt(ext.minimaAnterior,1)}. Alerta sempre ativo.`;
-    const em = $("extremosMini");
-    if(em && ext.levels){
-      const L = ext.levels;
-      em.innerHTML = `EXTREMOS (D-1) · SUP 7p <b>${fmt(L.ext1Sup,1)}</b> · 11p <b>${fmt(L.ext2Sup,1)}</b> · 14,5p <b>${fmt(L.ext3Sup,1)}</b><br>INF 7p <b>${fmt(L.ext1Inf,1)}</b> · 11p <b>${fmt(L.ext2Inf,1)}</b> · 14,5p <b>${fmt(L.ext3Inf,1)}</b>`;
-    }
-    $("extremosGrid").innerHTML = EXTRA_DEFS.slice(0,6)
-      .map(d => extraCard(d, ext.levels[d.key], s.price, byKey[d.key])).join("");
-  } else {
-    $("extremosGrid").innerHTML =
-      `<div class="level"><div class="lname">EXTREMOS</div><div class="ldist">aguardando máxima/mínima do pregão anterior</div></div>`;
-  }
-  const vtc = s.vtc || {};
-  if(vtc.status === "fechado"){
-    $("vtcSub").textContent =
-      `Fechado ${vtc.fechadoEm || ""}. Alerta só com confluência.`;
-    $("vtcGrid").innerHTML = EXTRA_DEFS.slice(6)
-      .map(d => extraCard(d, vtc.levels[d.key], s.price, byKey[d.key])).join("");
-  } else {
-    const msg = vtc.status === "aguardando"
-      ? `Fecha hoje às ${vtc.fechaEm} com a primeira PTAX do BCB.`
-      : vtc.status === "aguardando-ptax"
-        ? "Aguardando o boletim de abertura da PTAX no BCB…"
-        : "Sem pregão hoje — VTC fecha no próximo dia útil às 10:15 BRT.";
-    $("vtcSub").textContent = msg + " Alerta só com confluência — sem ruído.";
-    $("vtcGrid").innerHTML = EXTRA_DEFS.slice(6)
-      .map(d => extraCard(d, null, s.price, null)).join("");
-  }
-}
-
-function renderPtax(s){
-  const grid = $("ptaxGrid");
-  if(!grid) return;
-  const vtc = s.vtc || {};
-  if(vtc.status === "fechado"){
-    grid.innerHTML = `
-    <div class="pano-item"><b>PTAX</b><span>${fmt(vtc.ptax,1)}</span></div>
-    <div class="pano-item"><b>FRP0</b><span>${fmt(vtc.frp0,1)} (${vtc.frp0Fonte || "—"})</span></div>
-    <div class="pano-item"><b>Base VTC</b><span>${fmt(vtc.base,1)}</span></div>
-    <div class="pano-item"><b>Fechado em</b><span>${vtc.fechadoEm || "—"}</span></div>`;
-    $("ptaxNote").textContent = "PTAX oficial do BCB. Alerta de VTC só com confluência — sem ruído.";
-  } else {
-    const msg = vtc.status === "aguardando"
-      ? `Fecha hoje às ${vtc.fechaEm} com a primeira PTAX do BCB.`
-      : vtc.status === "aguardando-ptax"
-        ? "Aguardando o boletim de abertura da PTAX no BCB."
-        : "Sem pregão hoje — VTC fecha no próximo dia útil às 10:15 BRT.";
-    grid.innerHTML = `<div class="pano-item"><b>PTAX</b><span>aguardando</span></div>`;
-    $("ptaxNote").textContent = msg;
-  }
-}
-
-function checkExtraTouch(s){
-  const price = s.price;
-  if(!price || !price.estimadoWdo) return;
-  const now = price.estimadoWdo;
-  const approachDist = (s.config && s.config.approachDistance) || 5;
-  (s.levelsAll || []).forEach(item => {
-    if(item.group === "paridade") return;
-    const def = EXTRA_DEFS.find(d => d.key === item.key);
-    if(!def) return;
-    const alertOk = item.group === "extremos" ||
-      (item.group === "vtc" && item.confluence >= 2);
-    if(!alertOk) return;
-    const st = touchState[item.key] ||
-      (touchState[item.key] = {armed:true, approachArmed:true, last:0, lastApproach:0});
-    const dist = Math.abs(now - item.value);
-    if(dist > 10) st.armed = true;
-    if(dist > approachDist + 5) st.approachArmed = true;
-    const crossed = lastPrice !== null &&
-      ((lastPrice < item.value && now >= item.value) ||
-       (lastPrice > item.value && now <= item.value));
-    const touching = dist <= 2 || crossed;
-    if(touching && st.armed && Date.now() - st.last > 10 * 60 * 1000){
-      st.armed = false; st.approachArmed = false; st.last = Date.now();
-      const card = $("level-" + item.key);
-      if(card){ card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
-      const conf = item.confluence >= 2 ? " com confluência" : "";
-      buzz();
-      if(voiceTouchOn) speak(def.phrase + conf);
-      $("touchLog").textContent =
-        `Último toque: ${item.name}${conf} (preço estimado ${Math.round(now)}, nível ${fmt(item.value,1)}). Aguarde o gatilho no Profit Pro.`;
-    }
-  });
-}
-
-let configDirty = false;
-["cfgDestination","cfgApiUrl","cfgWhatsappEnabled","cfgAlertTouch","cfgAlertApproach",
- "cfgAlertNews","cfgAlertPreOpen","cfgApproachDistance"].forEach(id => {
-  document.addEventListener("input", e => {
-    if(e.target && e.target.id === id) configDirty = true;
-  });
-});
-
-let adminAuth = sessionStorage.getItem("charralAdminAuth") || "";
-
-function adminHeaders(){
-  return adminAuth ? {"Authorization": "Basic " + adminAuth} : {};
-}
-
-function renderConfig(config){
-  if(!config) return;
-  $("cfgApiUrl").value = config.whatsappApiUrl || "";
-  $("cfgDestination").value = config.whatsappDestination || "";
-  $("cfgWhatsappEnabled").checked = !!config.whatsappEnabled;
-  $("cfgAlertTouch").checked = !!config.alertTouch;
-  $("cfgAlertApproach").checked = !!config.alertApproach;
-  $("cfgAlertNews").checked = !!config.alertNews;
-  $("cfgAlertPreOpen").checked = !!config.alertPreOpen;
-  $("cfgApproachDistance").value = config.approachDistance ?? 5;
-  $("cfgVtcStress").value = config.vtcStress ?? 10;
-  $("cfgVtcDeltaBaixa").value = ((config.vtcDeltaBaixa ?? 0.0045) * 100).toFixed(2);
-  $("cfgVtcDeltaAlta").value = ((config.vtcDeltaAlta ?? 0.005) * 100).toFixed(2);
-  $("cfgVtcFrp0").value = config.vtcFrp0Manual ?? "";
-  configDirty = false;
-}
-
-async function loadConfig(){
-  const r = await fetch("/api/config", {headers: adminHeaders()});
-  if(!r.ok) return false;
-  const j = await r.json();
-  renderConfig(j.config);
-  $("cfgLock").style.display = "none";
-  $("cfgForm").style.display = "";
-  return true;
-}
-
-$("cfgUnlock").onclick = async () => {
-  const user = $("cfgLoginUser").value.trim();
-  const pass = $("cfgLoginPass").value;
-  adminAuth = btoa(user + ":" + pass);
-  if(await loadConfig()){
-    sessionStorage.setItem("charralAdminAuth", adminAuth);
-    $("cfgLockStatus").textContent = "";
-  } else {
-    adminAuth = "";
-    sessionStorage.removeItem("charralAdminAuth");
-    $("cfgLockStatus").textContent = "Login ou senha incorretos.";
-  }
-};
-$("cfgLoginPass").addEventListener("keydown", e => {
-  if(e.key === "Enter") $("cfgUnlock").click();
-});
-$("cfgToggle").onclick = () => {
-  const w = $("cfgWrap");
-  w.hidden = !w.hidden;
-  $("cfgToggle").setAttribute("aria-expanded", String(!w.hidden));
-  $("cfgToggle").textContent = w.hidden ? "CONFIGURAÇÕES ▸" : "CONFIGURAÇÕES ▾";
-};
-$("cfgShowApi").onchange = e => {
-  $("cfgApiUrl").type = e.target.checked ? "text" : "password";
-};
-if(adminAuth) loadConfig();
-
-$("cfgSave").onclick = async () => {
-  const payload = {
-    whatsappApiUrl: $("cfgApiUrl").value.trim(),
-    whatsappDestination: $("cfgDestination").value.trim(),
-    whatsappEnabled: $("cfgWhatsappEnabled").checked,
-    alertTouch: $("cfgAlertTouch").checked,
-    alertApproach: $("cfgAlertApproach").checked,
-    alertNews: $("cfgAlertNews").checked,
-    alertPreOpen: $("cfgAlertPreOpen").checked,
-    approachDistance: Number($("cfgApproachDistance").value) || 5,
-    vtcStress: Number($("cfgVtcStress").value) || 10,
-    vtcDeltaBaixa: (Number($("cfgVtcDeltaBaixa").value) || 0.45) / 100,
-    vtcDeltaAlta: (Number($("cfgVtcDeltaAlta").value) || 0.50) / 100,
-    vtcFrp0Manual: $("cfgVtcFrp0").value === "" ? null : Number($("cfgVtcFrp0").value),
-  };
-  const r = await fetch("/api/config", {
-    method:"POST",
-    headers:{"Content-Type":"application/json", ...adminHeaders()},
-    body: JSON.stringify(payload),
-  });
-  const j = await r.json();
-  $("cfgStatus").textContent = j.ok
-    ? "Configurações salvas. Os próximos alertas já usam a nova API/destino."
-    : "Não salvou: " + (j.error || r.status);
-  if(j.ok) configDirty = false;
-};
-
-$("cfgTest").onclick = async () => {
-  $("cfgStatus").textContent = "Enviando mensagem de teste…";
-  const r = await fetch("/api/config/test-whatsapp", {
-    method:"POST", headers: adminHeaders(),
-  });
-  const j = await r.json();
-  $("cfgStatus").textContent = j.ok
-    ? "Mensagem de teste enviada — confere lá no WhatsApp."
-    : "Falhou o teste: " + (j.detail || j.error || r.status);
-};
-
-function renderPreOpen(preOpen){
-  if(!preOpen){ $("preOpenCard").style.display = "none"; return; }
-  $("preOpenCard").style.display = "";
-  $("preOpenText").textContent = preOpen.text;
-}
-$("speakPreOpen").onclick = () => {
-  if(lastState && lastState.preOpen) speak(lastState.preOpen.text);
-};
-
-function renderTouches(touches){
-  if(!touches || !touches.length){
-    $("touchesList").innerHTML =
-      `<div class="touch-row">Nenhum toque registrado ainda.</div>`;
-    return;
-  }
-  const out = v => v === null || v === undefined ? "…" :
-    `${v > 0 ? "+" : ""}${fmt(v,1)} pts`;
-  $("touchesList").innerHTML = touches.map(t => `
-    <div class="touch-row">
-      <span><b>${t.time}</b></span>
-      <span>${t.levelName}${t.provisional ? " (provisório)" : ""} em ${fmt(t.value,1)}</span>
-      <span>viés ${t.biasScore > 0 ? "+" : ""}${t.biasScore}</span>
-      <span style="color:var(--muted)">depois: 5min ${out(t.out5)} · 15min ${out(t.out15)} · 30min ${out(t.out30)}</span>
-    </div>`).join("");
-}
-
-function drawScoreLine(points){
-  const canvas = $("scoreCanvas");
-  if(!canvas) return;
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  const y = score => H/2 - (score / 100) * (H/2 - 24);
-  ctx.strokeStyle = "#334155"; ctx.lineWidth = 1;
-  [100, 55, 25, 0, -25, -55, -100].forEach(v => {
-    ctx.beginPath(); ctx.moveTo(56, y(v)); ctx.lineTo(W - 16, y(v)); ctx.stroke();
-    ctx.fillStyle = "#93a7bd"; ctx.font = "22px system-ui";
-    ctx.fillText(String(v), 6, y(v) + 7);
-  });
-  if(!points || points.length < 2){
-    ctx.fillStyle = "#93a7bd"; ctx.font = "26px system-ui";
-    ctx.fillText("Coletando pontos do pregão…", 76, H/2);
-    return;
-  }
-  ctx.strokeStyle = "#f5b921"; ctx.lineWidth = 4; ctx.beginPath();
-  points.forEach((p, i) => {
-    const x = 56 + (i / (points.length - 1)) * (W - 72);
-    if(i === 0) ctx.moveTo(x, y(p.score)); else ctx.lineTo(x, y(p.score));
-  });
-  ctx.stroke();
-  const last = points[points.length - 1];
-  ctx.fillStyle = "#f2f6fb"; ctx.font = "bold 26px system-ui";
-  ctx.fillText(`${last.time} · ${last.score > 0 ? "+" : ""}${last.score}`,
-    W - 220, Math.max(30, y(last.score) - 14));
-}
-
-
-function updateMobileSummary(s){
-  if(!s.bias) return;
-  const score = s.bias.score;
-  const color = score >= 25 ? "#4ade80" : score <= -25 ? "#f87171" : "#ffcf4d";
-  $("msBias").innerHTML =
-    `Viés <span style="color:${color}">${score > 0 ? "+" : ""}${score}</span>`;
-  const price = s.price && s.price.estimadoWdo;
-  $("msPrice").textContent = price ? `WDO est. ${Math.round(price)}` : "WDO est. —";
-  if(price && s.levelsAll && s.levelsAll.length){
-    const near = [...s.levelsAll].sort(
-      (a,b) => Math.abs(a.value - price) - Math.abs(b.value - price)
-    )[0];
-    const dist = Math.abs(near.value - price);
-    $("msNear").innerHTML =
-      `${near.name}<br>a ${fmt(dist,0)} pts${near.confluence >= 2 ? " 🔥" : ""}`;
-  }
-}
-
-// barra inferior: destaca a seção visível
-const spy = new IntersectionObserver(entries => {
-  entries.forEach(e => {
-    if(!e.isIntersecting) return;
-    document.querySelectorAll("#bottomNav a").forEach(a =>
-      a.classList.toggle("active", a.dataset.target === e.target.id));
-  });
-}, {rootMargin: "-30% 0px -55% 0px"});
-["biasCard","niveis","extremos","vtc","grafico","agendaCard","configuracoes"]
-  .forEach(id => { const el = $(id); if(el) spy.observe(el); });
-document.querySelectorAll("#bottomNav a").forEach(a => {
-  a.addEventListener("click", () => {
-    const el = document.getElementById(a.dataset.target);
-    if(el && el.tagName === "DETAILS") el.open = true;
-  });
-});
-
-// manter tela acesa (celular na mesa durante o pregão)
-let wakeLock = null;
-$("wakeBtn").onclick = async () => {
-  try{
-    if(wakeLock){
-      await wakeLock.release(); wakeLock = null;
-      $("wakeBtn").textContent = "☀ Tela acesa";
-    } else {
-      wakeLock = await navigator.wakeLock.request("screen");
-      $("wakeBtn").textContent = "☀ Tela acesa ✓";
-      wakeLock.addEventListener("release", () => {
-        wakeLock = null; $("wakeBtn").textContent = "☀ Tela acesa";
-      });
-    }
-  } catch(e){
-    $("wakeBtn").textContent = "☀ Indisponível";
-  }
-};
-
-function buzz(){
-  if(navigator.vibrate) navigator.vibrate([180, 80, 180]);
-}
-
-
-let chartWindow = Number(localStorage.getItem("charralChartWindow") || 60);
-let candleTf = Number(localStorage.getItem("charralCandleTf") || 1);
-document.querySelectorAll(".candle-tf").forEach(btn => {
-  btn.onclick = () => {
-    candleTf = Number(btn.dataset.tf);
-    localStorage.setItem("charralCandleTf", candleTf);
-    tvFollow = true; tvLastKey = "";
-    if(lastState) drawPriceChart(lastState);
-  };
-});
-document.querySelectorAll(".chart-window").forEach(btn => {
-  btn.onclick = () => {
-    chartWindow = Number(btn.dataset.window);
-    localStorage.setItem("charralChartWindow", chartWindow);
-    tvFollow = true; tvLastKey = "";
-    if(lastState) drawPriceChart(lastState);
-  };
-});
-
-const LEVEL_COLORS = {
-  maxima:"#fb3c46", minima:"#34d399", precoJusto:"#fbbf24", abertura:"#38bdf8",
-  ext1Sup:"#c084fc", ext2Sup:"#c084fc", ext3Sup:"#c084fc",
-  ext1Inf:"#60a5fa", ext2Inf:"#60a5fa", ext3Inf:"#60a5fa",
-  vtcResAlta:"#ef4444", vtcResBaixa:"#fb923c",
-  vtcSupBaixa:"#38bdf8", vtcSupAlta:"#3b82f6",
-};
-
-let tvChart = null, tvSeries = null, tvPriceLines = [];
-let tvLastKey = "", tvFollow = true;
-
-function ensureTvChart(){
-  if(tvChart || typeof LightweightCharts === "undefined") return;
-  const el = $("priceChart");
-  tvChart = LightweightCharts.createChart(el, {
-    height: 300,
-    layout: {
-      background: {type: "solid", color: "#0b1220"},
-      textColor: "#93a7bd",
-      fontSize: 12,
-    },
-    grid: {
-      vertLines: {color: "rgba(147,167,189,0.12)"},
-      horzLines: {color: "rgba(147,167,189,0.12)"},
-    },
-    crosshair: {
-      mode: LightweightCharts.CrosshairMode.Normal,
-      vertLine: {color: "#758696", style: 3, labelBackgroundColor: "#1b2c42"},
-      horzLine: {color: "#758696", style: 3, labelBackgroundColor: "#1b2c42"},
-    },
-    rightPriceScale: {borderColor: "#1b2c42"},
-    timeScale: {
-      borderColor: "#1b2c42",
-      timeVisible: true,
-      secondsVisible: false,
-      rightOffset: 6,
-    },
-    handleScroll: {mouseWheel: true, pressedMouseMove: true,
-                   horzTouchDrag: true, vertTouchDrag: false},
-    handleScale: {mouseWheel: true, pinch: true,
-                  axisPressedMouseMove: true},
-  });
-  tvSeries = tvChart.addCandlestickSeries({
-    upColor: "#089981", downColor: "#f23645",
-    wickUpColor: "#089981", wickDownColor: "#f23645",
-    borderVisible: false,
-    priceFormat: {type: "price", precision: 1, minMove: 0.5},
-  });
-  tvChart.timeScale().subscribeVisibleLogicalRangeChange(range => {
-    if(!range || !tvSeries) return;
-    const bars = tvSeries.data().length;
-    tvFollow = range.to >= bars - 8;
-  });
-  tvChart.subscribeCrosshairMove(param => {
-    if(!param || !param.time || !param.seriesData) return;
-    const c = param.seriesData.get(tvSeries);
-    if(c) showOhlc(c, param.time);
-  });
-  new ResizeObserver(() => {
-    tvChart.applyOptions({width: el.clientWidth});
-  }).observe(el);
-  el.addEventListener("dblclick", () => {
-    tvFollow = true;
-    tvChart.timeScale().scrollToRealTime();
-  });
-}
-
-function showOhlc(c, time){
-  const el = $("chartOhlc");
-  if(!el) return;
-  const d = new Date(time * 1000);
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const mi = String(d.getUTCMinutes()).padStart(2, "0");
-  const diff = c.close - c.open;
-  const pct = c.open ? diff / c.open * 100 : 0;
-  el.innerHTML =
-    `<b>WDO estimado · ${candleTf}m</b> &nbsp; ${dd}/${mm} ${hh}:${mi} &nbsp;` +
-    `Abr <b>${fmt(c.open,1)}</b> &nbsp; Máx <b>${fmt(c.high,1)}</b> &nbsp; ` +
-    `Mín <b>${fmt(c.low,1)}</b> &nbsp; Fch <b>${fmt(c.close,1)}</b> &nbsp; ` +
-    `<span style="color:${diff >= 0 ? "#089981" : "#f23645"}">` +
-    `${diff >= 0 ? "+" : ""}${fmt(diff,1)} (${pct >= 0 ? "+" : ""}${fmt(pct,2)}%)</span>`;
-}
-
-function drawPriceChart(s){
-  ensureTvChart();
-  if(!tvChart) return;
-  document.querySelectorAll(".candle-tf").forEach(btn => {
-    btn.style.borderColor =
-      Number(btn.dataset.tf) === candleTf ? "var(--gold)" : "";
-    btn.style.color =
-      Number(btn.dataset.tf) === candleTf ? "var(--gold2)" : "";
-  });
-  document.querySelectorAll(".chart-window").forEach(btn => {
-    btn.style.borderColor =
-      Number(btn.dataset.window) === chartWindow ? "var(--gold)" : "";
-    btn.style.color =
-      Number(btn.dataset.window) === chartWindow ? "var(--gold2)" : "";
-  });
-
-  let points = s.priceHistory || [];
-  const segments = [[]];
-  points.forEach(p => {
-    const seg = segments[segments.length - 1];
-    if(seg.length && p.epoch - seg[seg.length-1].epoch > 2700) segments.push([]);
-    segments[segments.length - 1].push(p);
-  });
-  let seg = segments[segments.length - 1] || [];
-  const nowBrt = new Date(new Date().toLocaleString(
-    "en-US", {timeZone: "America/Sao_Paulo"}));
-  const marketTime = nowBrt.getHours() * 60 + nowBrt.getMinutes() >= 535;
-  const segRange = seg.length
-    ? Math.max(...seg.map(p => p.price)) - Math.min(...seg.map(p => p.price))
-    : 0;
-  if(segments.length > 1 && !marketTime && (seg.length < 40 || segRange < 2))
-    seg = segments[segments.length - 2];
-  points = seg;
-  if(points.length < 2) return;
-
-  const bucketSec = candleTf * 60;
-  const candles = [];
-  points.forEach(p => {
-    const bucket = Math.floor(p.epoch / bucketSec) * bucketSec;
-    const lastC = candles[candles.length - 1];
-    if(!lastC || lastC.time !== bucket - 10800){
-      candles.push({time: bucket - 10800, open: p.price, high: p.price,
-                    low: p.price, close: p.price});
-    } else {
-      lastC.high = Math.max(lastC.high, p.price);
-      lastC.low = Math.min(lastC.low, p.price);
-      lastC.close = p.price;
-    }
-  });
-
-  const key = `${candleTf}|${candles[0].time}|${candles.length}`;
-  const savedRange = tvChart.timeScale().getVisibleLogicalRange();
-  if(key !== tvLastKey){
-    tvLastKey = key;
-    tvSeries.setData(candles);
-    if(tvFollow){
-      const windowBars = chartWindow
-        ? Math.round(chartWindow / candleTf) : candles.length;
-      tvChart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, candles.length - windowBars),
-        to: candles.length + 6,
-      });
-    } else if(savedRange){
-      tvChart.timeScale().setVisibleLogicalRange(savedRange);
-    }
-  } else {
-    tvSeries.update(candles[candles.length - 1]);
-    if(tvFollow) tvChart.timeScale().scrollToRealTime();
-  }
-  showOhlc(candles[candles.length - 1], candles[candles.length - 1].time);
-  const cl = $("chartLoading"); if(cl) cl.style.display = "none";
-
-  // linhas dos níveis (paridade, extremos, VTC)
-  tvPriceLines.forEach(line => tvSeries.removePriceLine(line));
-  tvPriceLines = (s.levelsAll || []).map(l => tvSeries.createPriceLine({
-    price: l.value,
-    color: LEVEL_COLORS[l.key] || "#93a7bd",
-    lineWidth: l.confluence >= 2 ? 2 : 1,
-    lineStyle: l.group === "paridade"
-      ? LightweightCharts.LineStyle.Solid
-      : LightweightCharts.LineStyle.Dashed,
-    axisLabelVisible: ["maxima","minima","precoJusto","abertura"].includes(l.key) || l.confluence >= 2,
-    title: (l.confluence >= 2 ? "🔥 " : "") + l.name
-      .replace("Máxima (MaxDol)", "Máxima")
-      .replace("Mínima (MinDol)", "Mínima")
-      .replace("Extremo ", "Ext")
-      .replace("superior", "sup")
-      .replace("inferior", "inf")
-      .replace("VTC Resistência", "VTC Res")
-      .replace("VTC Suporte", "VTC Sup"),
-  }));
-}
-
-function tickDxyCountdown(){
-  const el = $("dxyCountdown");
-  if(!el || !paramsData || paramsData.dxyFinal || !paramsData.operacaoIso) return;
-  const target = new Date(paramsData.operacaoIso + "T08:55:00-03:00");
-  let diff = Math.max(0, Math.floor((target - Date.now()) / 1000));
-  const d = Math.floor(diff / 86400); diff %= 86400;
-  const h = Math.floor(diff / 3600); diff %= 3600;
-  const m = Math.floor(diff / 60); const s = diff % 60;
-  el.textContent = (d ? `${d}d ` : "") +
-    `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
-}
-setInterval(tickDxyCountdown, 1000);
-
-load();
-setInterval(load, 10000);
-</script>
-
-<nav class="bottom-nav" id="bottomNav">
-  <a href="#biasCard" data-target="biasCard"><span class="ic">◎</span>Viés</a>
-  <a href="#niveis" data-target="niveis"><span class="ic">≣</span>Níveis</a>
-  <a href="#extremos" data-target="extremos"><span class="ic">↕</span>Extremos</a>
-  <a href="#vtc" data-target="vtc"><span class="ic">◈</span>VTC</a>
-  <a href="#grafico" data-target="grafico"><span class="ic">∿</span>Gráfico</a>
-  <a href="#agendaCard" data-target="agendaCard"><span class="ic">◷</span>Agenda</a>
-  <a href="#configuracoes" data-target="configuracoes"><span class="ic">⚙</span>Config</a>
+<!-- ══ SIDEBAR ≥1200 — scrollspy ativo ══ -->
+<nav id="side" aria-label="Navegação principal">
+  <div class="nav-k">Navegação principal</div>
+  <a class="nlink active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Operação</a>
+  <a class="nlink" href="#grafico" data-spy="grafico"><svg class="ic"><use href="#i-chart"/></svg>Gráfico</a>
+  <a class="nlink" href="#niveis" data-spy="niveis"><svg class="ic"><use href="#i-target"/></svg>Níveis</a>
+  <a class="nlink" href="#extremos" data-spy="extremos"><svg class="ic"><use href="#i-ext"/></svg>Extremos</a>
+  <a class="nlink" href="#vtc" data-spy="vtc"><svg class="ic"><use href="#i-wave"/></svg>VTC / PTAX</a>
+  <a class="nlink" href="#confluencias" data-spy="confluencias"><svg class="ic"><use href="#i-layers"/></svg>Análise</a>
+  <a class="nlink" href="#parametros" data-spy="parametros"><svg class="ic"><use href="#i-db"/></svg>Dados</a>
+  <a class="nlink" href="#agendaCard" data-spy="agendaCard"><svg class="ic"><use href="#i-cal"/></svg>Agenda</a>
+  <a class="nlink" href="#configuracoes" data-spy="configuracoes"><svg class="ic"><use href="#i-cog"/></svg>Configurações</a>
+  <div class="side-foot">
+    <div class="row"><span>WDO est.</span><b class="mono" id="sidePrice">—</b></div>
+    <div class="row"><span>Viés</span><b class="mono" id="sideScore">—</b></div>
+    <div class="row"><span>Atualizado</span><b class="mono" id="sideUpd">—</b></div>
+  </div>
 </nav>
+
+<main>
+<div class="grid" id="operacao">
+  <!-- ══ ROW 1 · #operacao ══ -->
+  <!-- CARD: VIÉS INTERNACIONAL — BIND: score motor de confluências (backend), concordância, frescor, drivers.
+       BIND: score, grupos e impulso de noticia fornecidos pelo motor real do backend. -->
+  <section class="card c5" id="biasCard" aria-label="Viés do dólar">
+    <div class="glow"></div>
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência internacional — viés do dólar</div>
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 260 152" role="img" aria-label="Medidor de viés de −100 vendido a +100 comprado">
+        <defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#FF5C6C"/><stop offset=".5" stop-color="#FFB020"/><stop offset="1" stop-color="#3ADF7C"/>
+        </linearGradient></defs>
+        <path d="M30 140 A110 110 0 0 1 230 140" fill="none" stroke="var(--surface2)" stroke-width="17" stroke-linecap="round"/>
+        <path d="M30 140 A110 110 0 0 1 230 140" fill="none" stroke="url(#gg)" stroke-width="13" stroke-linecap="round" opacity=".9"/>
+        <g stroke="var(--faint)" stroke-width="1.5">
+          <line x1="130" y1="24" x2="130" y2="33"/><line x1="52" y1="62" x2="59" y2="68"/><line x1="208" y1="62" x2="201" y2="68"/>
+        </g>
+        <g id="gaugeNeedle" style="transform:rotate(-90deg)">
+          <line x1="130" y1="140" x2="130" y2="52" stroke="var(--ink)" stroke-width="3" stroke-linecap="round"/>
+          <line x1="130" y1="140" x2="130" y2="52" stroke="var(--teal)" stroke-width="1" stroke-linecap="round"/>
+        </g>
+        <circle cx="130" cy="140" r="7" fill="var(--surface2)" stroke="var(--line2)" stroke-width="1.5"/>
+      </svg>
+      <span class="gauge-lbl" style="left:6px;bottom:2px">−100</span>
+      <span class="gauge-lbl" style="left:50%;top:2px;transform:translateX(-50%)">0</span>
+      <span class="gauge-lbl" style="right:2px;bottom:2px">+100</span>
+    </div>
+    <div class="gauge-center">
+      <div id="scoreVal" class="nt">—</div>
+      <span class="pill a" id="biasLabel">AGUARDANDO MOTOR</span>
+    </div>
+    <div class="bias-stats">
+      <div class="bstat"><b class="mono" id="agreeVal">—</b><span>concordância</span></div>
+      <div class="bstat"><b class="mono" id="freshVal">—</b><span>peso fresco</span></div>
+      <div class="bstat"><b class="mono" style="color:var(--red)">VENDIDO</b><span>−100</span></div>
+      <div class="bstat"><b class="mono" style="color:var(--green)">COMPRADO</b><span>+100</span></div>
+    </div>
+    <div class="hr"></div>
+    <div class="drivers">
+      <div class="driver"><svg class="ic up"><use href="#i-up"/></svg><span class="d-lbl">A FAVOR</span><span class="d-val" id="driversFor">Aguardando sinais reais do motor.</span></div>
+      <div class="driver"><svg class="ic dn"><use href="#i-dn"/></svg><span class="d-lbl">CONTRA</span><span class="d-val" id="driversAgainst">Aguardando sinais reais do motor.</span></div>
+    </div>
+    <p class="note" style="margin-top:12px">Probabilidade de cenário, não garantia. Defina stop e tamanho antes de operar; notícia pode invalidar o viés em segundos.</p>
+    <div id="biasSuspend"><div class="box">
+      <svg class="ic"><use href="#i-zap"/></svg>
+      <h3>VIÉS SUSPENSO</h3>
+      <p>Janela de notícia 3 estrelas ativa — o painel fica suspenso entre 15 min antes e 5 min depois do dado.</p>
+      <span id="suspendCount" class="mono">00:00</span>
+    </div></div>
+  </section>
+
+  <!-- CARD: PREÇO ESTIMADO — BIND: spot BRL=X ao vivo + basis (DOLAnterior−USDComercial); DOLF27 B3 (15min atraso).
+       Regra: exibição truncada (Math.trunc). Distâncias: ceil acima / floor abaixo. -->
+  <section class="card c4" id="precoCard" aria-label="Preço estimado WDO">
+    <div class="kick"><svg class="ic"><use href="#i-radio"/></svg>WDO estimado</div>
+    <div id="estPrice">—</div>
+    <div class="price-sub">
+      <span>spot <b id="spotVal">—</b></span>
+      <span>+ basis <b id="basisVal">—</b></span>
+    </div>
+    <div class="price-sub">
+      <span>DOLF27 B3 <b id="dolRefVal">—</b> <span style="color:var(--faint)">(15 min atraso)</span></span>
+    </div>
+    <div class="price-sub"><span style="color:var(--faint)">fonte <b id="estUpdated" class="mono">aguardando feed</b> · horário informado pelo backend</span></div>
+    <div class="mini-ext" id="miniExt"></div>
+  </section>
+
+  <!-- CARD: PRÓXIMO EVENTO — BIND: agenda econômica (mesma fonte de #agendaCard). -->
+  <section class="card c3" id="eventoCard" aria-label="Próximo evento 3 estrelas">
+    <div class="kick"><svg class="ic"><use href="#i-star"/></svg>Próximo evento 3★</div>
+    <div id="evtCount" class="mono">—</div>
+    <div class="sub" id="evtName" style="margin-top:4px">Aguardando agenda econômica validada.</div>
+    <div class="evt-bar"><i id="evtBar"></i></div>
+    <div class="evt-meta">
+      <span class="pill b">prev. <b class="mono" id="evtPrev">—</b></span>
+      <span class="pill">ant. <b class="mono" id="evtAnt">—</b></span>
+      <span class="pill a" id="evtState">AGUARDANDO</span>
+    </div>
+    <p class="note" id="evtHint">Sem evento confirmado.</p>
+    <a href="#agendaCard" class="btn btn-sm" style="margin-top:12px;width:100%">Agenda completa <svg class="ic" style="width:13px;height:13px"><use href="#i-chev"/></svg></a>
+  </section>
+
+  <!-- ══ ROW 2 · GRÁFICO + NÍVEIS ══ -->
+  <!-- CARD: GRÁFICO — BIND: velas do preço estimado (spot+basis), níveis e VTC do backend.
+       Interações obrigatórias: arrastar=pan · roda=zoom ancorado · pinça=zoom · duplo clique=reset · hover=crosshair+OHLC. -->
+  <section class="card c8" id="grafico" aria-label="Gráfico WDO estimado">
+    <div class="kick"><svg class="ic"><use href="#i-chart"/></svg>Série de preço WDO estimado</div>
+    <div class="chart-top">
+      <div class="tfs" id="tfBtns" role="tablist">
+        <button class="tf active" data-tf="1">1m</button><button class="tf" data-tf="5">5m</button>
+        <button class="tf" data-tf="15">15m</button><button class="tf" data-tf="60">1h</button>
+        <button class="tf" data-tf="180">3h</button><button class="tf" data-tf="P">Pregão</button>
+      </div>
+      <span id="chartLegend">—</span>
+    </div>
+    <div class="chart-wrap"><canvas id="chartCanvas"></canvas></div>
+    <div class="chart-keys">
+      <span class="ck"><i style="background:var(--amber)"></i>MÁX</span>
+      <span class="ck"><i style="background:var(--blue)"></i>ABE</span>
+      <span class="ck"><i style="background:var(--violet)"></i>P.JUSTO</span>
+      <span class="ck"><i style="background:var(--teal)"></i>MÍN</span>
+      <span class="ck"><i style="background:var(--red)"></i>EXT SUP</span>
+      <span class="ck"><i style="background:var(--green)"></i>EXT INF</span>
+      <span class="ck"><i style="background:var(--magenta)"></i>VTC</span>
+      <span class="ck"><i style="background:rgba(34,211,238,.4)"></i>zona de confluência</span>
+    </div>
+    <p class="chart-hint">Arraste para navegar · roda ou pinça para zoom · duplo clique para voltar · horário e OHLC da vela sob o cursor.</p>
+  </section>
+
+  <!-- CARD: NÍVEIS FRAJOLA — BIND: MaxDol/AberturaDol/PJusto-Dol/MinDol calculados na base 20h (fixos no pregão).
+       Toggles de alerta por nível + voz (TTS pt-BR). Último toque vindo do motor de alertas. -->
+  <section class="card c4" id="niveis" aria-label="Níveis do indicador">
+    <div class="kick"><svg class="ic"><use href="#i-target"/></svg>Níveis — CHARRAL Frajola<span class="spacer"></span><span class="pill b" title="Ajuste F10 (B3) usado como referência de abertura">Ajuste F10</span></div>
+    <div class="sw-row" style="padding:2px 0 8px"><span style="display:flex;align-items:center;gap:7px"><svg class="ic" style="width:14px;height:14px;color:var(--teal)"><use href="#i-vol"/></svg>Voz de toque</span><input type="checkbox" class="sw" id="voiceToggle" checked aria-label="Voz de toque"></div>
+    <div id="levelRows"><p class="note">Aguardando níveis reais do backend.</p></div>
+    <div id="lastTouch">Nenhum toque registrado nesta sessão.</div>
+    <p class="note" style="margin-top:8px">Níveis fixos do pregão — mesmas fórmulas do indicador e da planilha.</p>
+  </section>
+
+  <!-- ══ ROW 3 · EXTREMOS + VTC/PTAX + PAR ══ -->
+  <!-- CARD: EXTREMOS D-1 — BIND: máx/mín WDO pregão anterior + extremos 7/11/14,5. Alerta sempre ativo. -->
+  <section class="card c4" id="extremos" aria-label="Extremos do dia anterior">
+    <div class="kick"><svg class="ic"><use href="#i-ext"/></svg>Extremos D-1<span class="spacer"></span><span class="pill a">ALERTA SEMPRE ATIVO</span></div>
+    <div class="sub" id="extremosSub" style="margin-bottom:8px">Aguardando máxima e mínima do pregão anterior.</div>
+    <div id="extRows"><p class="note">Aguardando extremos do pregão anterior.</p></div>
+  </section>
+
+  <!-- CARD: VTC + PTAX (unificados de propósito: VTC nasce da PTAX) — BIND: parciais PTAX BCB 10:15/11:15/12:15/13:15,
+       VTC = FRP0 ± stress × deltas (config). Alerta só com confluência. -->
+  <section class="card c4" id="vtc" aria-label="VTC e PTAX">
+    <div class="kick"><svg class="ic"><use href="#i-wave"/></svg>VTC — volatilidade pós-PTAX</div>
+    <p class="sub" id="vtcStatus" style="margin-bottom:8px">Fecha hoje às <b class="mono" style="color:var(--ink)">10:15 BRT</b> com a primeira PTAX do BCB.</p>
+    <div id="vtcRows"><p class="note">VTC indisponível até a publicação oficial da PTAX após 10:15 BRT.</p></div>
+    <p class="note" style="margin-top:8px">Alerta só com confluência — sem ruído.</p>
+    <div class="ptax-box">
+      <div class="kick"><svg class="ic"><use href="#i-db"/></svg>PTAX — dólar oficial BCB<span class="spacer"></span><span class="pill a" id="ptaxBadge">AGUARDANDO</span></div>
+      <div id="ptaxVal" class="mono" style="color:var(--faint);font-size:14px">— · aguardando boletim oficial BCB</div><div id="ptaxPartials" class="ptax-partials"></div>
+    </div>
+  </section>
+
+  <!-- CARD: PAR EUROPA×MÉXICO — BIND: índice Europa (Stoxx) e USD/MXN; score do par = motor próprio. -->
+  <section class="card c4" id="par" aria-label="Viés do dia Europa e México">
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Viés do dia — Europa × México</div>
+    <div class="par-tiles">
+      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUROPA</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
+      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">MÉXICO</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
+    </div>
+    <div class="par-meter"><span id="parMarker" style="left:66%"></span></div>
+    <div class="par-scale"><span>−100</span><span>0</span><span>+100</span></div>
+    <div class="par-score-line"><span id="parScore" class="nt">—</span><span class="sub"> /100</span><br><span class="pill a" id="parLabel" style="margin-top:6px">AGUARDANDO PAR</span></div>
+    <p class="note" id="parNote" style="margin-top:10px">Aguardando dados reais de Europa e USD/MXN.</p>
+  </section>
+
+  <!-- ══ ROW 4 · CONFLUÊNCIAS + PANORAMA + JUROS BR ══ -->
+  <!-- CARD: CONFLUÊNCIAS AGRUPADAS — BIND: sinais com peso/var/unidade/inversão/stale do motor.
+       Grupos: Emergentes · Commodities · Câmbio global · Juros EUA · Risco. Acordeão expansível. -->
+  <section class="card c5" id="confluencias" aria-label="Confluências agrupadas">
+    <div class="kick"><svg class="ic"><use href="#i-layers"/></svg>Confluências agrupadas</div>
+    <p class="sub" style="margin-bottom:10px">Toque no grupo para expandir os sinais — peso e contribuição de cada sinal no score.</p>
+    <div id="groupsWrap"><p class="note">Aguardando sinais do motor de confluências.</p></div>
+  </section>
+
+  <!-- CARD: PANORAMA GLOBAL — BIND: câmbio global, juros EUA (ZF/ZN), futuros ES/NQ (sparkline intradiário). -->
+  <section class="card c4" id="panorama" aria-label="Panorama global">
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Panorama global</div>
+    <div class="pg-group"><div class="pg-k">Câmbio global</div><div class="pg-chips">
+      <span class="pg-chip"><b>EUR/USD</b><span class="mono" data-pg="eur">—</span></span>
+      <span class="pg-chip"><b>USD/JPY</b><span class="mono" data-pg="jpy">—</span></span>
+      <span class="pg-chip"><b>DXY</b><span class="mono" data-pg="dxy">—</span></span>
+    </div></div>
+    <div class="pg-group"><div class="pg-k">Taxa de juros EUA</div><div class="pg-chips">
+      <span class="pg-chip"><b>ZF 5a</b><span class="mono" data-pg="zf">—</span></span>
+      <span class="pg-chip"><b>ZN 10a</b><span class="mono" data-pg="zn">—</span></span>
+    </div></div>
+    <div class="sparks">
+      <div class="spark"><div class="sp-h"><span>S&amp;P FUTURO (ES)</span><span class="sp-v mono" id="esVar">—</span></div>
+        <svg id="sparkES" viewBox="0 0 100 34" preserveAspectRatio="none"></svg>
+        <div class="sp-p">peso 4 · pressão de compra no dólar</div></div>
+      <div class="spark"><div class="sp-h"><span>NASDAQ (NQ)</span><span class="sp-v mono" id="nqVar">—</span></div>
+        <svg id="sparkNQ" viewBox="0 0 100 34" preserveAspectRatio="none"></svg>
+        <div class="sp-p">peso 3 · pressão de compra no dólar</div></div>
+    </div>
+  </section>
+
+  <!-- CARD: JUROS BRASIL — BIND: BCB SGS + Focus (Olinda). -->
+  <section class="card c3" id="jurosbr" aria-label="Juros Brasil">
+    <div class="kick"><svg class="ic"><use href="#i-db"/></svg>Juros Brasil</div>
+    <div class="jr"><span>Selic meta</span><b>—</b></div>
+    <div class="jr"><span>CDI</span><b>—</b></div>
+    <div class="jr"><span>Focus R8/2026</span><b>—</b></div>
+    <div class="jr"><span>Focus IPCA 2026</span><b>—</b></div>
+    <div class="jr"><span>Focus câmbio 2026</span><b>—</b></div>
+    <p class="note" style="margin-top:10px">Juro Brasil alto/subindo = carry a favor do real (pressão vendedora no dólar); queda de Selic esperada reduz esse suporte. Fonte: BCB SGS + Focus (Olinda).</p>
+  </section>
+
+  <!-- ══ ROW 5 · PARÂMETROS + RESUMO ══ -->
+  <!-- CARD: PARÂMETROS DIÁRIOS — BIND: base coletada 20h dia útil anterior (fixa); DXY0855 vela 08:50–08:55 Yahoo 5m;
+       TaxaDI SGS 12; USDComercial BRL=X; DiasDI calendário B3. Botões ⧉ copiam o valor. -->
+  <section class="card c7" id="parametros" aria-label="Parâmetros diários do indicador">
+    <div class="kick"><svg class="ic"><use href="#i-lock"/></svg>Parâmetros diários do indicador<span class="spacer"></span><span class="pill b">🔒 FIXO · 20h / 08:55</span></div>
+    <p class="sub" id="paramsMeta" style="margin-bottom:12px">Aguardando datas e coleta confirmadas pelo backend.</p>
+    <div class="params" id="paramsGrid"><p class="note">Aguardando os cinco parâmetros com origem validada.</p></div>
+    <div class="anti" id="paramsChecks">Aguardando validações de origem do backend.</div>
+  </section>
+
+  <!-- CARD: RESUMO PRÉ-ABERTURA — BIND: texto gerado pelo backend às 08:56; TTS pt-BR + copiar p/ WhatsApp. -->
+  <section class="card c5" id="resumo" aria-label="Resumo de pré-abertura">
+    <div class="kick"><svg class="ic"><use href="#i-wa"/></svg>Resumo de pré-abertura<span class="spacer"></span><span class="pill">08:56</span></div>
+    <div id="resumoText">Aguardando resumo real do backend para este pregão.</div>
+    <div class="resumo-actions">
+      <button class="btn btn-pri btn-sm" id="btnOuvir"><svg class="ic" style="width:14px;height:14px"><use href="#i-play"/></svg><span>Ouvir resumo</span></button>
+      <button class="btn btn-sm" id="btnCopiarResumo"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar p/ WhatsApp</button>
+    </div>
+  </section>
+
+  <!-- ══ ROW 6 · AGENDA ══ -->
+  <!-- CARD: AGENDA DO DIA — BIND: calendário econômico 3★; estados aguardando→em breve (T−15)→divulgado;
+       alerta 15 e 5 min antes; viés suspenso na janela. -->
+  <section class="card c12" id="agendaCard" aria-label="Agenda do dia">
+    <div class="kick"><svg class="ic"><use href="#i-cal"/></svg>Agenda do dia — o que pode abalar o dólar<span class="spacer"></span>
+      <label class="sw-row" style="padding:0;gap:8px"><span style="font-size:11px">alerta 15 min antes</span><input type="checkbox" class="sw" id="agendaAlertToggle" checked></label></div>
+    <p class="sub" id="agendaStats" style="margin-bottom:12px">Aguardando agenda econômica validada.</p>
+    <div id="agendaRows"><div class="dr-empty">Aguardando agenda validada.</div></div>
+  </section>
+
+  <!-- ══ ROW 7 · CONFIGURAÇÕES ══ -->
+  <!-- CARD: CONFIGURACOES - BIND: login administrativo no backend, API WhatsApp, destino, preferencias e parametros do VTC -->
+       quais alertas enviar, VTC stress/deltas, FRP0 manual, distância de aproximação. Persistir no backend. -->
+  <section class="card c12" id="configuracoes" aria-label="Configurações">
+    <div class="kick"><svg class="ic"><use href="#i-cog"/></svg>Configurações</div>
+    <p class="sub">Destino dos alertas e quais avisos o sistema envia. Toques e WhatsApp rodam no servidor; aproximacao, audio e voz dependem do painel aberto.</p>
+    <div id="cfgGate">
+      <div class="lock"><svg class="ic" style="width:22px;height:22px"><use href="#i-lock"/></svg></div>
+      <h3>Área protegida</h3>
+      <p class="note">Acesso protegido pelo login administrativo configurado no servidor.</p>
+      <div class="row">
+        <input type="password" class="inp" id="cfgPass" placeholder="Senha" autocomplete="off" aria-label="Senha">
+        <button class="btn btn-pri" id="btnLogin">Entrar</button>
+      </div>
+    </div>
+    <div id="cfgForm">
+      <div>
+        <label class="lbl" for="waApi">API de envio do WhatsApp</label>
+        <div class="api-row">
+          <input type="password" class="inp mono" id="waApi" placeholder="chave da API" autocomplete="off">
+          <button class="btn btn-sm" id="btnShowApi" title="Mostrar/ocultar API"><svg class="ic" style="width:15px;height:15px"><use href="#i-eye"/></svg></button>
+        </div>
+        <div style="height:14px"></div>
+        <label class="lbl" for="waDest">Número (DDI+DDD) ou ID do grupo</label>
+        <input type="text" class="inp mono" id="waDest" placeholder="5511999999999 ou 120363...@g.us">
+        <label class="sw-row" style="margin-top:8px"><span>Enviar alertas para o WhatsApp</span><input type="checkbox" class="sw" id="waMaster" checked></label>
+        <div class="hr"></div>
+        <div class="cfg-num">
+          <div><label class="lbl" for="vtcStress">VTC Stress (pontos)</label><input type="number" class="inp mono" id="vtcStress" value="12" step="0.5"></div>
+          <div><label class="lbl" for="aproxPts">Distância aproximação (pts)</label><input type="number" class="inp mono" id="aproxPts" value="5" step="1" min="1"></div>
+          <div><label class="lbl" for="deltaLow">Delta baixa vol (%)</label><input type="number" class="inp mono" id="deltaLow" value="0.35" step="0.05"></div>
+          <div><label class="lbl" for="deltaHigh">Delta alta vol (%)</label><input type="number" class="inp mono" id="deltaHigh" value="0.60" step="0.05"></div>
+        </div>
+        <div style="height:12px"></div>
+        <label class="lbl" for="frp0">FRP0 manual (opcional — vazio usa o estimado)</label>
+        <input type="number" class="inp mono" id="frp0" placeholder="vazio = estimado" step="0.1">
+      </div>
+      <div>
+        <label class="lbl">Quais alertas enviar</label>
+        <label class="sw-row"><span>Toque em nível (máxima, mínima, preço justo)</span><input type="checkbox" class="sw" id="ckToque" checked></label>
+        <label class="sw-row"><span>Aproximação de nível</span><input type="checkbox" class="sw" id="ckAprox" checked></label>
+        <label class="sw-row"><span>Notícia 3 estrelas (15 e 5 min antes)</span><input type="checkbox" class="sw" id="ckNews" checked></label>
+        <label class="sw-row"><span>Resumo de pré-abertura às 08:56</span><input type="checkbox" class="sw" id="ckResumo" checked></label>
+        <div class="hr"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-pri" id="btnSaveCfg"><svg class="ic" style="width:15px;height:15px"><use href="#i-check"/></svg>Salvar configurações</button>
+          <button class="btn" id="btnTestWa"><svg class="ic" style="width:15px;height:15px"><use href="#i-wa"/></svg>Enviar mensagem de teste</button>
+        </div>
+        <p class="note" style="margin-top:12px">Alterações de VTC stress/deltas/FRP0 recalculam os níveis VTC quando formados. A distância de aproximação vale imediatamente para os alertas.</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+</main>
+
+<footer>
+  <div class="foot-card">
+    <span>CHARRAL · atualizado <b class="mono" id="footUpdated" style="color:var(--muted)">—</b></span>
+    <div class="score-legend"><div class="bar"></div><div class="lb"><span style="color:var(--red)">−100 VENDIDO</span><span>0</span><span style="color:var(--green)">+100 COMPRADO</span></div></div>
+    <span>pesos em calibração com o log do sistema · design v2</span>
+  </div>
+</footer>
+
+<!-- nav inferior mobile/tablet -->
+<nav id="bnav" aria-label="Navegação móvel">
+  <a class="bn active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Viés</a>
+  <a class="bn" href="#niveis" data-spy="niveis"><svg class="ic"><use href="#i-target"/></svg>Níveis</a>
+  <a class="bn" href="#extremos" data-spy="extremos"><svg class="ic"><use href="#i-ext"/></svg>Extremos</a>
+  <a class="bn" href="#vtc" data-spy="vtc"><svg class="ic"><use href="#i-wave"/></svg>VTC</a>
+  <a class="bn" href="#grafico" data-spy="grafico"><svg class="ic"><use href="#i-chart"/></svg>Gráfico</a>
+  <a class="bn" href="#agendaCard" data-spy="agendaCard"><svg class="ic"><use href="#i-cal"/></svg>Agenda</a>
+  <a class="bn" href="#configuracoes" data-spy="configuracoes"><svg class="ic"><use href="#i-cog"/></svg>Config</a>
+</nav>
+
+<!-- drawer de alertas -->
+<div id="scrim"></div>
+<aside id="alertDrawer" aria-label="Central de alertas">
+  <div class="dr-h"><svg class="ic" style="color:var(--amber)"><use href="#i-bell"/></svg><h3>Central de alertas</h3>
+    <button class="btn btn-sm" id="btnClearAlerts">Limpar</button>
+    <button class="ibtn" id="btnCloseDrawer" title="Fechar"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <div id="alertList"></div>
+</aside>
+
+<div id="toasts" aria-live="polite"></div>
+<noscript><p style="padding:20px;text-align:center">Ative o JavaScript para usar a Central de Operações.</p></noscript>
+
+<script src="/charral-central-operacoes.js" defer></script>
 </body>
 </html>
