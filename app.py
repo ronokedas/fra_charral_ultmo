@@ -29,6 +29,7 @@ import hmac
 import requests
 import yfinance as yf
 from dateutil.easter import easter
+from brapi_client import BrapiClient
 
 warnings.filterwarnings("ignore")
 
@@ -41,6 +42,7 @@ except Exception:
     DATA_DIR = Path(".")
 STATIC_DIR = Path(__file__).parent / "static"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+BRAPI = BrapiClient(api_key=os.environ.get("BRAPI_API_KEY", ""), data_dir=DATA_DIR)
 PORT = int(os.environ.get("PORT", "8000"))
 
 # ============================================================
@@ -373,7 +375,7 @@ def compute_bias(quotes, now_brt, bcb_flag):
 # ============================================================
 # PARÂMETROS DIÁRIOS (lógica do busca_parametros.py v4)
 # ============================================================
-SEM_PREGAO_B3_FIXOS = {(12, 31)}
+SEM_PREGAO_B3_FIXOS = {(12, 24), (12, 31)}
 _CAL_CACHE = {}
 
 
@@ -387,7 +389,6 @@ def _dias_fechados_b3(ano):
             pascoa - timedelta(days=2),
             pascoa + timedelta(days=60),
             date(ano, 1, 25),
-            date(ano, 7, 9),
         }
         fechados |= {date(ano, m, d) for (m, d) in SEM_PREGAO_B3_FIXOS}
         _CAL_CACHE[ano] = fechados
@@ -412,18 +413,23 @@ def proximo_dia_util(data=None):
     return d
 
 
-def calcular_dias_di(data_operacao):
-    dia_base = ultimo_dia_util(data_operacao)
-    total = sum(
-        1 for i in range(1, 32)
-        if _valid_day(dia_base.year, dia_base.month, i)
-        and dia_util_b3(date(dia_base.year, dia_base.month, i))
+def calcular_dias_di(data_operacao, vencimento_dol=None):
+    """Pregões B3 entre o próximo dia operacional e o vencimento DOL (inclusive)."""
+    if not vencimento_dol:
+        return None
+    try:
+        vencimento = (
+            date.fromisoformat(vencimento_dol)
+            if isinstance(vencimento_dol, str) else vencimento_dol
+        )
+    except (TypeError, ValueError):
+        return None
+    if vencimento <= data_operacao or not dia_util_b3(vencimento):
+        return None
+    return sum(
+        1 for offset in range(1, (vencimento - data_operacao).days + 1)
+        if dia_util_b3(data_operacao + timedelta(days=offset))
     )
-    passados = sum(
-        1 for i in range(1, dia_base.day + 1)
-        if dia_util_b3(date(dia_base.year, dia_base.month, i))
-    )
-    return max(total - 1 - passados, 0)
 
 
 def _valid_day(ano, mes, dia):
@@ -594,24 +600,20 @@ def _simbolo_dol_vigente(dia_referencia):
 
 
 def buscar_dolar_futuro(dia_referencia):
-    """DOLAnterior = FECHAMENTO do DOL cheio no pregão anterior.
+    """Fechamento EOD (último negócio) do DOL cheio, nunca settlement ou WDO."""
+    dados_brapi = BRAPI.get_dol_close(dia_referencia)
+    if dados_brapi:
+        contrato = {
+            "symbol": dados_brapi["symbol"],
+            "expirationDate": dados_brapi["expirationDate"],
+            "lastTradeDate": dados_brapi["lastTradeDate"],
+        }
+        print(f"[dol] {dados_brapi['close']:.1f} ({dados_brapi['source']})", flush=True)
+        return dados_brapi["close"], dados_brapi["source"], contrato
 
-    Correção 08/12/2026: antes pegava `ajuste_anterior` da Mesa do
-    Dólar (preço de ajuste B3, média ponderada da janela de ajuste),
-    que em 07/12 foi 5694 contra fechamento 5713 da planilha/Profit
-    — 19 pts de erro deslocando todos os níveis. Ajuste nunca é
-    fechamento.
-
-    Fonte primária (sem depender do Profit): Mesa do Dólar, campo
-    `ultimo` do DOL vigente — último negócio da consulta pública B3
-    (atraso 15 min). Na coleta das 20h o pregão já fechou, então
-    `ultimo` é o fechamento do dólar cheio. Só aceita se o último
-    negócio for do dia de referência, após 17h BRT (fim do pregão
-    regular; DOL negocia até 18:30) — senão é preço velho/parcial.
-    Não usa WDO como fallback: o mini é outro contrato e pode divergir
-    materialmente do DOL cheio. Sem fechamento verificável do DOL,
-    retorna None e mantém os níveis bloqueados.
-    """
+    # Fallback estrito: Mesa só quando identifica DOL cheio e último negócio
+    # no pregão de referência. A Mesa não informa vencimento confiável;
+    # portanto não autoriza calcular DiasDI automaticamente.
     simbolo_dol = _simbolo_dol_vigente(dia_referencia)
     try:
         r = requests.get(
@@ -626,25 +628,25 @@ def buscar_dolar_futuro(dia_referencia):
                 venc["ultimo_negocio_em"].replace("Z", "+00:00")
             ).astimezone(BRT)
             if quando.date() == dia_referencia and quando.hour >= 17:
-                valor = int(round(float(venc["ultimo"]) * 1000))
-                fonte = (f"Mesa do Dólar {simbolo_dol} · fechamento "
-                         f"{dia_referencia:%d/%m} (último negócio "
-                         f"{quando:%H:%M} BRT)")
-                print(f"[dol] {valor} ({fonte})", flush=True)
-                return valor, fonte
-            print(f"[dol] Mesa {simbolo_dol} ultimo de {quando} "
-                  f"não é fechamento de {dia_referencia}", flush=True)
+                valor = round(float(venc["ultimo"]) * 1000, 1)
+                if not 3000 < valor < 9000 or abs(valor * 2 - round(valor * 2)) > 1e-6:
+                    continue
+                fonte = (f"Mesa do Dólar {simbolo_dol} · último negócio "
+                         f"{dia_referencia:%d/%m/%Y} às {quando:%H:%M} BRT; "
+                         "vencimento não confirmado pela brapi")
+                print(f"[dol] {valor:.1f} ({fonte})", flush=True)
+                return valor, fonte, None
+            print(f"[dol] Mesa {simbolo_dol} último negócio {quando} "
+                  f"não confirma fechamento de {dia_referencia}", flush=True)
     except Exception as e:
-        print(f"[dol] erro Mesa: {e}", flush=True)
-
-    print("[dol] snapshot B3 sem timestamp individual do negocio nao prova fechamento; rejeitado", flush=True)
+        print(f"[dol] erro Mesa: {type(e).__name__}", flush=True)
 
     print(
-        f"[dol] fechamento DOL cheio {simbolo_dol} de {dia_referencia} "
-        "indisponível; WDO mini não será usado como substituto",
+        f"[dol] DOL cheio {simbolo_dol} de {dia_referencia} indisponível; "
+        "WDO mini, settlement e cotações sem timestamp não substituem close",
         flush=True,
     )
-    return None, None
+    return None, None, None
 
 
 def buscar_extremos_mini(dia_referencia):
@@ -851,7 +853,7 @@ def operacao_alvo(agora):
 def coletar_base(dia_operacao):
     """Collect the four fixed parameters (without DXY) for the target session."""
     dia_referencia = ultimo_dia_util(dia_operacao)
-    dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
+    dol, fonte_dol, contrato_dol = buscar_dolar_futuro(dia_referencia)
     taxa, fonte_taxa = buscar_taxa_di()
     ptax_quote = _buscar_ptax_quote(dia_referencia)
     ptax = ptax_quote["pontos"] if ptax_quote else None
@@ -864,7 +866,13 @@ def coletar_base(dia_operacao):
         comercial = None
         fonte_com = "unavailable: exact 16:55-17:00 USD/BRL spot candle not available"
 
-    dias_di = calcular_dias_di(dia_operacao)
+    vencimento_dol = (contrato_dol or {}).get("expirationDate")
+    dias_di = calcular_dias_di(dia_operacao, vencimento_dol)
+    fonte_dias = (
+        f"B3 calendar · {contrato_dol['symbol']} vencimento {vencimento_dol}"
+        if contrato_dol and dias_di is not None
+        else "indisponível: vencimento do contrato DOL não confirmado"
+    )
     checks = []
     if spot is not None and ptax is not None:
         diff_ptax = abs(spot - ptax)
@@ -874,7 +882,7 @@ def coletar_base(dia_operacao):
         )
     if dol is not None and comercial is not None:
         diff = dol - comercial
-        if taxa is not None and dias_di > 0:
+        if taxa is not None and dias_di is not None and dias_di > 0:
             fair = comercial * ((1 + taxa / 100) ** (dias_di / 252))
             carry = round(fair - comercial)
             if diff < 0 and taxa > 3:
@@ -893,8 +901,10 @@ def coletar_base(dia_operacao):
         "referencia": dia_referencia.isoformat(),
         "coletadoEm": datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT"),
         "values": {"DOLAnterior": dol, "TaxaDI": taxa, "USDComercial": comercial, "DiasDI": dias_di},
+        "dolContract": contrato_dol,
         "sources": {"DOLAnterior": fonte_dol, "USDComercial": fonte_com, "PTAX": ptax,
-                    "TaxaDI": fonte_taxa, "extremos": (extremos or {}).get("fonte")},
+                    "TaxaDI": fonte_taxa, "DiasDI": fonte_dias,
+                    "extremos": (extremos or {}).get("fonte")},
         "checks": checks,
     }
 
@@ -957,7 +967,7 @@ def montar_params(store):
             {"key": "TaxaDI", "value": shown_value("TaxaDI"), "unit": "% a.a.",
              "source": shown_source("TaxaDI", "BCB SGS 12 + SGS 4389")},
             {"key": "USDComercial", "value": shown_value("USDComercial"), "unit": "pontos", "source": shown_source("USDComercial", fonte_com)},
-            {"key": "DiasDI", "value": shown_value("DiasDI"), "unit": "preg\u00f5es", "source": shown_source("DiasDI", "B3 calendar")},
+            {"key": "DiasDI", "value": shown_value("DiasDI"), "unit": "preg\u00f5es", "source": shown_source("DiasDI", "B3 calendar + vencimento DOL")},
         ],
         "extremos": base.get("extremos"), "sources": fontes, "checks": base.get("checks") or [],
         "manualParams": {"active": bool(manual_values), "values": dict(manual_values), "operacao": operacao},
@@ -991,7 +1001,8 @@ def atualizar_params_agendados():
     dol_source = fontes_base.get("DOLAnterior") or ""
     dol_source_lower = dol_source.lower()
     dol_source_valid = (
-        (dol_source.startswith("Mesa do Dólar DOL") and "fechamento" in dol_source_lower)
+        (dol_source.startswith("Mesa do Dólar DOL") and "último negócio" in dol_source_lower)
+        or (dol_source.startswith("brapi Pro DOL") and "close (last trade)" in dol_source_lower)
         or (dol_source_lower.startswith("noticias agricolas") and "b3" in dol_source_lower
             and "fechamento 10/12/2026" in dol_source_lower and "dolf27" in dol_source_lower)
     )
@@ -1023,26 +1034,50 @@ def atualizar_params_agendados():
 
     base_values = base.setdefault("values", {})
     base_sources = base.setdefault("sources", {})
-    if base_values.get("DOLAnterior") is None:
+    dol_contract = base.get("dolContract") or {}
+    manual_config = load_config().get("manualParams") or {}
+    manual_days = (
+        manual_config.get("operacao") == alvo.isoformat()
+        and "DiasDI" in (manual_config.get("values") or {})
+    )
+    if base_values.get("DiasDI") is not None and not dol_contract.get("expirationDate") and not manual_days:
+        base_values["DiasDI"] = None
+        base_sources["DiasDI"] = "indisponível: vencimento do contrato DOL não confirmado"
+        changed = True
+        store["base"] = base
+    needs_dol = base_values.get("DOLAnterior") is None
+    needs_expiry = bool(BRAPI.api_key) and not dol_contract.get("expirationDate")
+    if needs_dol or needs_expiry:
         if base_recoletada:
             _DOL_TENTATIVA[0] = time.time()
         elif time.time() - _DOL_TENTATIVA[0] >= 300:
             _DOL_TENTATIVA[0] = time.time()
             referencia_iso = base.get("referencia") or ultimo_dia_util(alvo).isoformat()
             dia_referencia = date.fromisoformat(referencia_iso)
-            dol, fonte_dol = buscar_dolar_futuro(dia_referencia)
-            if dol is not None:
+            dol, fonte_dol, contrato = buscar_dolar_futuro(dia_referencia)
+            if dol is not None and (needs_dol or contrato):
                 base_values["DOLAnterior"] = dol
                 base_sources["DOLAnterior"] = fonte_dol
+                base["dolContract"] = contrato
+                if contrato and contrato.get("expirationDate"):
+                    dias = calcular_dias_di(alvo, contrato["expirationDate"])
+                    base_values["DiasDI"] = dias
+                    base_sources["DiasDI"] = (
+                        f"B3 calendar · {contrato['symbol']} vencimento {contrato['expirationDate']}"
+                        if dias is not None else "indisponível: vencimento não é pregão B3"
+                    )
+                elif needs_dol:
+                    base_values["DiasDI"] = None
+                    base_sources["DiasDI"] = "indisponível: vencimento do contrato DOL não confirmado"
                 base["coletadoEm"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT")
                 base.setdefault("checks", []).append(
-                    f"DOLAnterior recuperado por retry B3 em {base['coletadoEm']}"
+                    f"DOL/contrato atualizado por retry brapi/Mesa em {base['coletadoEm']}"
                 )
                 store["base"] = base
                 changed = True
                 print(f"[params] DOLAnterior atualizado: {dol:.1f} ({fonte_dol})", flush=True)
             else:
-                print("[params] DOLAnterior ainda indisponivel; nova tentativa em 5 min", flush=True)
+                print("[params] DOL/expiração ainda indisponível; nova tentativa em 5 min", flush=True)
 
     dxy = store.get("dxy") or {}
     dxy_source = dxy.get("source") or ""

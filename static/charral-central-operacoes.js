@@ -287,6 +287,9 @@ function renderLevels(state){
   const levels=state.levels||{},params=state.params||{},items=params.items||[];
   const dolItem=items.find(item=>item.key==='DOLAnterior'),dxyItem=items.find(item=>item.key==='DXY0855');
   const dolMissing=!Number.isFinite(parseFloat(dolItem?.value));
+  const daysItem=items.find(item=>item.key==='DiasDI');
+  const daysMissing=!Number.isFinite(parseFloat(daysItem?.value));
+  const missingKeys=items.filter(item=>!Number.isFinite(parseFloat(item.value))).map(item=>item.key);
   const dxyPrevious=!params.dxyFinal&&!String(dxyItem?.source||'').toLowerCase().includes('manual')&&params.dxyAnteriorData&&dxyItem?.value!==null&&dxyItem?.value!==undefined;
   const status=$('#levelStatus');
   if(status){
@@ -295,7 +298,7 @@ function renderLevels(state){
       const dxyText=dxyPrevious?`DXY ${params.dxyAnteriorData}: ${signed(dxyItem.value,2)} (refer\u00eancia provis\u00f3ria)`:'DXY 08:55 aguardando valida\u00e7\u00e3o';
       status.textContent=dolMissing
         ?`N\u00edveis Frajola bloqueados: falta o fechamento do DOL cheio de ${params.diaReferencia||'D-1'}. ${dxyText}. O DXY final do preg\u00e3o ser\u00e1 capturado ap\u00f3s a vela 08:50\u201308:55 BRT.`
-        :`Aguardando os demais par\u00e2metros di\u00e1rios. ${dxyText}.`;
+        :`N\u00edveis bloqueados: ${missingKeys.length?missingKeys.join(', ')+' pendente(s)':'valida\u00e7\u00e3o da base pendente'}. ${dxyText}.`;
     }else{
       status.textContent=levels.provisorio
         ?`N\u00edveis PROVIS\u00d3RIOS com DXY do \u00faltimo preg\u00e3o (${params.dxyAnteriorData||'D-1'}). Ser\u00e3o finalizados ap\u00f3s a vela exata 08:50\u201308:55 BRT.`
@@ -307,9 +310,9 @@ function renderLevels(state){
   $('#levelRows').innerHTML=defs.map(([key,field,name,color])=>{
     const value=parseFloat(levels[field]),valid=!!state.levels&&Number.isFinite(value),d=valid&&Number.isFinite(price)?distance(price,value):null;
     const enabled=S.config?.levelAlerts?.[field]!==false;
-    const context=!state.levels?'bloqueado: DOL cheio pendente':levels.provisorio?'base provis\u00f3ria \u00b7 DXY D-1':'n\u00edvel fixo do preg\u00e3o';
+    const context=!state.levels?(dolMissing?'bloqueado: DOL cheio pendente':daysMissing?'bloqueado: vencimento DOL / DiasDI pendente':'bloqueado: demais valida\u00e7\u00f5es pendentes'):levels.provisorio?'base provis\u00f3ria \u00b7 DXY D-1':'n\u00edvel fixo do preg\u00e3o';
     return `<div class="lv" data-level="${key}"><span class="lv-ic" style="background:${color}"></span>
-      <div class="lv-info"><span class="nm">${name}</span><span class="vl">${valid?number(value,1):dolMissing?'aguardando DOL':'aguardando DXY'}</span></div>
+      <div class="lv-info"><span class="nm">${name}</span><span class="vl">${valid?number(value,1):dolMissing?'aguardando DOL':daysMissing?'aguardando DiasDI':'aguardando valida\u00e7\u00e3o'}</span></div>
       <div class="lv-right"><span class="lv-dist mono">${d?`${d.points} pts ${d.side}`:'\u2014'}</span><span class="lv-ctx">${context}</span></div>
       <button class="bell" data-alert="${key}" aria-pressed="${enabled}" title="Alternar alerta de ${name}"><svg class="ic" style="width:15px;height:15px"><use href="#${enabled?'i-bell':'i-bell-off'}"/></svg></button></div>`;
   }).join('');
