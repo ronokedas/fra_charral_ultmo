@@ -145,3 +145,19 @@ A investigação confirmou que o BDI oficial da B3 traz preço de fechamento sep
 Para spot ao vivo, `exchangerate.dev` é uma candidata indicativa gratuita com atraso declarado de 15 minutos e metadados de frescor. Ainda não foi validada em pregão contra a mesma vela Biquote/Yahoo e não substitui a vela exata 16:55–17:00. Biquote tick segue HTTP 404; o OHLC M5 observado estava mais de 5h atrasado; Yahoo BRL=X retornou HTTP 429; Mesa spot fechado divergiu cerca de 11 pontos da vela validada. Nenhum código ou banco foi alterado. `DOLAnterior` permanece indisponível e deploy VPS bloqueado.
 
 Próximo passo: validar exchangerate.dev durante o pregão em janela alinhada com Biquote/Yahoo e continuar busca por fonte DOL cheia pública, gratuita e com automação autorizada.
+
+
+## Publicacao de revisao no VPS ? 11/12/2026 02:47 BRT
+
+- Publicacao autorizada explicitamente pelo usuario com o gate de dados pendente, exclusivamente para revisao visual/tecnica. Isso nao libera operacao de mercado.
+- Commit publicado: `85935f7` (`Deploy CHARRAL operations terminal with data safeguards`). `git push origin main` exit 0; VPS `git pull --ff-only` exit 0 (fast-forward).
+- Backup pre-deploy no VPS: `/home/ubuntu/backups/charral/20261211T053901Z/backup.tar.gz`; 104.255 bytes; SHA-256 `1b13afe2cb25241eb847a9aa19b0d32eac37f710d96521930a32ea05b8949306`. Inclui `compose.prod.yaml`, `.env` e snapshot consistente do volume `charral-data` (SQLite via API backup + JSONs).
+- Restore testado em volume descartavel: arquivos `alert_sent.json`, `params_frozen.json`, `sischarral.db`, `vtc.json`; contagens no snapshot: `score_log=1176`, `touches=64`, `price_log=8793`; `RESTORE_VERIFY=PASS`; volume descartavel removido.
+- Rebuild remoto: `docker compose -f compose.prod.yaml up -d --build`; build concluido, container `charral-app` running/healthy. Volume original `charral-data` continuou montado em `/data`; nenhum banco local foi enviado.
+- Contagens apos deploy: `score_log=1179` (3 registros novos durante a operacao continua do servico), `touches=64`, `price_log=8793`. Nenhuma contagem diminuiu; o volume nao foi recriado.
+- Verificacao interna: `/health` HTTP 200 `{"ok": true}`; `/api/state` retornou estado parseavel e atualizado. Publico: raiz HTTP 200 (69.490 bytes), `/health` HTTP 200, `/api/state` HTTP 200, `charral-central-operacoes.js` HTTP 200 (56.610 bytes), `/api/config` HTTP 401 sem autenticacao.
+- Playwright contra o dominio publico: 1920x1080, 1366x768, 768x1024, 390x844 e 360x800; 15 cards; zero overflow horizontal; timeframe, drawer, accordion, alerta por nivel e ticker testados; zero erros de console e zero respostas HTTP >=400. Script `artifacts/homologacao/vps-deploy-qa.js`; capturas `vps-deploy-*.png`.
+- Dados reais apos deploy: `DOLAnterior=null`; DXY0855=0.22 mas `dxyFinal=false` (referencia anterior, nao final); USDComercial=5780.75 (candle M5 16:55?17:00 do preg?o anterior validado); spot=null; estimadoWdo=null; `confiavel=false`; Mesa DOLF27 stale=true. UI mantem DOL/spot/estimativa ausentes e VTC aguardando.
+- Logs sem traceback/erro novo; alertas conhecidos: Biquote live USDBRL HTTP 404, Yahoo BRL=X stale e Mesa DOL de 09/12 rejeitada. Nenhuma fonte substituta foi habilitada.
+- Compose de producao `compose.prod.yaml` permanece untracked/local do servidor e foi preservado. O worktree remoto segue com esse unico arquivo nao rastreado.
+- URL publica: `https://charral.4dtech.com.br/`.

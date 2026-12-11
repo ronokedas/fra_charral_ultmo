@@ -66,3 +66,8 @@ Estado atual: o usu?rio autorizou a publica??o de revis?o no VPS mesmo com o gat
 - Candidata spot adicional: `exchangerate.dev` respondeu HTTP 200 para USD/BRL com `source=live`, `effective_at=2026-12-11T05:02:59Z`, `stale=false`, `derived_symbols=[]`, `delayed_minutes=15`, taxa 5.77812. A própria documentação classifica a taxa como indicativa, não executável e não fonte oficial de registro; o plano gratuito exige atribuição visível para exibição. Não integrar ainda. Validar durante o pregão contra Biquote/Yahoo na mesma janela; não usar para congelar a vela 16:55–17:00.
 - Decisão: nenhum código ou banco alterado nesta investigação. `DOLAnterior` permanece indisponível; `USDComercial` continua exigindo vela exata Biquote + conferência independente. Deploy VPS continua bloqueado.
 - Próximo passo: durante o próximo pregão, testar `exchangerate.dev` na mesma janela de observação de Biquote/Yahoo e continuar procurando uma fonte pública, gratuita e autorizada para o último negócio/fechamento do DOL cheio. Não automatizar páginas B3 vedadas.
+
+
+## Publicacao de revisao no VPS ? 11/12/2026
+
+A versao `85935f7` foi publicada em `https://charral.4dtech.com.br/` por autorizacao explicita do usuario para revisao visual/tecnica. O container `charral-app` esta healthy; `/health` e `/api/state` publicos respondem HTTP 200. A publicacao nao altera o gate de uso operacional: DOL cheio continua null, spot atual continua null e nao confiavel, DXY0855 ainda nao e final. Os bloqueios de niveis e alertas dependentes permanecem obrigatorios. Nao usar a versao publicada como sinal de operacao ate todos os criterios do gate acima passarem.
