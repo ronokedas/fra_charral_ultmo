@@ -321,3 +321,12 @@ next: observar próximo ciclo de atualização e validar visualmente o gráfico/
 - Playwright: synthetic buy/sell PASS; sound starts once; alert clears on invalidation; stale collector/error does not alert. Viewports 1920/1366/390 have no horizontal overflow; pt-BR Unicode PASS.
 - Pre-edit backup: C:\Users\ronok\Backups\CHARRAL\macro-shadow-20261211_104500 (8 files, SHA256 verified). Local SQLite copy and raw Yahoo history are excluded from Git.
 - Release scope: shadow collection only; operational alert remains disabled. User authorized VPS deployment; VPS backup/restore and deployment are still pending.
+
+
+## VPS deployment checkpoint - 2026-12-11
+
+- Local commit created: `0d6f2e4 Add macro alert shadow validation logging`; local branch is one commit ahead of origin/main. No push performed.
+- First SSH preflight reached VPS: HEAD `3d9a55a`; working tree `main...origin/main` plus untracked `compose.prod.yaml`; `charral-app` was Up/healthy; persistent volume `charral-data` mounted at `/data`.
+- The first health probe mistakenly targeted host port 8000, which is not published; remote command stopped at that point. Subsequent CasaPC SSH attempts were blocked by OpenAI security settings before execution. No VPS files, containers, volumes, proxy or database were changed.
+- Local pre-change SQLite copy `artifacts/backtest/sischarral-readonly-copy.db` (659,456 bytes) was restored to a disposable file and verified: tables score_log=1089, touches=38, price_log=10878; sample row matched; disposable restore removed.
+- VPS deployment remains pending: reconnect remote command channel, run public health/API and compose preflight, back up project + full /data with SQLite-consistent snapshot, test restore in disposable volume, then push and `git pull --ff-only`, rebuild with macro flag forced to 0, and verify data counts/log growth.
