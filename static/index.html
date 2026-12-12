@@ -493,7 +493,8 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 .lv.touched{animation:touchflash 1.4s ease}
 @keyframes touchflash{0%{background:rgba(255,176,32,.28);border-color:var(--amber)}100%{background:transparent}}
 .lv-ic{width:10px;height:34px;border-radius:4px;flex:none}
-.lv-info{flex:1;min-width:0}
+.lv-info{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px}
+.lv-info .lv-description{flex:0 0 100%;min-width:0;overflow-wrap:anywhere}
 .lv-info .nm{font-family:var(--fm);font-size:9.5px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
 .lv-info .vl{font-family:var(--fm);font-size:19px;font-weight:600}
 .lv-right{text-align:right;flex:none;max-width:112px;min-width:0;white-space:normal;overflow-wrap:anywhere}
