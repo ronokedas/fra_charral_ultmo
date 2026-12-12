@@ -3534,6 +3534,16 @@ class Handler(BaseHTTPRequestHandler):
                 "symbol": _simbolo_wdo_vigente(datetime.now(BRT).date()),
                 "candles": [], "reference": None,
             }
+            candles = snapshot["chart"].get("candles") or []
+            last_close = candles[-1].get("close") if candles else None
+            if last_close is not None:
+                price_snapshot = dict(snapshot.get("price") or {})
+                # Fora do pregão, o último fechamento é a referência operacional
+                # visível; continua separado da cotação spot e não vira sinal ao vivo.
+                price_snapshot["displayWdo"] = last_close
+                price_snapshot["displayWdoSource"] = "último fechamento WDO"
+                price_snapshot["displayWdoAt"] = candles[-1].get("date")
+                snapshot["price"] = price_snapshot
             snapshot["outlook"] = wdo_daily_outlook(snapshot["chart"], now)
             chart = snapshot["chart"] or {}
             chart_open = bool(chart.get("marketOpen"))
