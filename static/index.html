@@ -43,23 +43,23 @@
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 /* ═══════════════ TOKENS — não alterar; a identidade nasce do dólar/B3 ═══════════════ */
 :root{
-  --bg0:#070C12; --bg1:#0B131C;
-  --surface:#101A26; --surface2:#152232; --deep:#0C141E;
-  --line:rgba(94,234,212,.10); --line2:rgba(94,234,212,.24);
-  --ink:#E9F4F4; --muted:#8FA6B2; --faint:#5E7482;
-  --green:#3ADF7C; --red:#FF5C6C; --amber:#FFB020; --blue:#4DA3FF;
-  --violet:#A78BFA; --magenta:#F06BFF; --teal:#2DD4BF; --cyan:#22D3EE;
-  --buy:#3ADF7C; --sell:#FF5C6C;
-  --r:16px; --gap:20px; --hdr:100px; --side:232px; --nav:0px;
-  --fd:'Space Grotesk',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --bg0:#03111A; --bg1:#041722;
+  --surface:#051520; --surface2:#0B3541; --deep:#04131D;
+  --line:rgba(22,106,119,.42); --line2:rgba(39,213,208,.58);
+  --ink:#F0F6FA; --muted:#CAD5DD; --faint:#91A4AF;
+  --green:#29D99B; --red:#F16B70; --amber:#F4C84A; --blue:#45C8E5;
+  --violet:#A99AFB; --magenta:#E98CEB; --teal:#31D9D0; --cyan:#31DDE0;
+  --buy:#29D99B; --sell:#F16B70;
+  --r:9px; --gap:8px; --hdr:80px; --side:138px; --nav:0px;
+  --fd:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
   --fm:'IBM Plex Mono',ui-monospace,'Cascadia Mono',Consolas,monospace;
 }
 @media (max-width:1199px){ :root{--nav:64px} }
-@media (max-width:899px){ :root{--hdr:88px; --gap:14px} }
+@media (max-width:899px){ :root{--hdr:122px; --gap:14px} }
 
 *{margin:0;padding:0;box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -120,6 +120,10 @@ svg.ic{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-wid
   padding:6px 11px;border-radius:9px;border:1px solid var(--line);background:var(--deep);color:var(--muted);
   transition:border-color .2s,transform .2s;white-space:nowrap}
 .chip:hover{border-color:var(--line2);transform:translateY(-1px)}
+.market-chip{font-size:10px;letter-spacing:.08em}
+.market-chip.open{color:var(--green);border-color:rgba(82,217,138,.42)}
+.market-chip.closed{color:var(--amber);border-color:rgba(244,184,91,.38)}
+.market-chip.pending{color:var(--amber);border-color:rgba(244,184,91,.48)}
 .chip.evt{color:var(--amber);border-color:rgba(255,176,32,.35)}
 .chip.evt.soon{animation:blink 1.1s infinite}
 .chip.evt.done{color:var(--green);border-color:rgba(58,223,124,.35)}
@@ -278,6 +282,11 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 #estPrice.flash-up{color:var(--green)} #estPrice.flash-dn{color:var(--red)}
 .price-sub{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-family:var(--fm);font-size:11.5px;color:var(--muted)}
 .price-sub b{color:var(--ink);font-weight:500}
+.price-ohlc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:12px}
+.price-metric{min-width:0;padding:8px 9px;border:1px solid var(--line);border-radius:9px;background:rgba(4,18,28,.56)}
+.price-metric span{display:block;font:600 9px var(--fm);letter-spacing:.08em;color:var(--faint)}
+.price-metric b{display:block;margin-top:4px;font:600 13px var(--fm);font-variant-numeric:tabular-nums;white-space:nowrap}
+.price-source{margin-top:9px;color:var(--muted);font:10px/1.4 var(--fm);overflow-wrap:anywhere}
 .mini-ext{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
 .mx{background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:8px 10px;transition:.2s}
 .mx:hover{border-color:var(--line2)}
@@ -291,6 +300,7 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 .evt-bar{height:5px;border-radius:3px;background:var(--surface2);margin:12px 0;overflow:hidden}
 .evt-bar i{display:block;height:100%;width:0%;border-radius:3px;background:linear-gradient(90deg,var(--blue),var(--amber));transition:width 1s linear}
 .evt-meta{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.evt-details{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 
 /* ═══════════════ GRÁFICO ═══════════════ */
 #grafico{padding-bottom:12px}
@@ -321,33 +331,133 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   #parametros{min-height:180px}
   #operacao .note{margin-top:6px}
 }
-@media (min-width:1600px) and (min-height:850px){
+@media (min-width:1600px) and (min-height:1000px){
   body.cockpit main{height:calc(100vh - var(--hdr) - 10px);overflow:hidden;padding-bottom:10px}
-  body.cockpit #operacao{grid-template-rows:clamp(245px,28vh,300px) clamp(285px,33vh,350px) clamp(180px,22vh,230px);align-items:stretch}
-  body.cockpit #biasCard{grid-column:1 / span 5;grid-row:1;min-height:0;height:auto}
-  body.cockpit #precoCard{grid-column:6 / span 4;grid-row:1;min-height:0;height:auto}
+  body.cockpit #operacao{grid-template-rows:clamp(220px,23vh,250px) clamp(280px,32vh,350px) clamp(260px,28vh,300px);align-items:stretch}
+  body.cockpit #operacao>.card{min-width:0;min-height:0;overflow:hidden}
+  body.cockpit #biasCard .gauge-wrap{width:150px;height:90px;margin-top:-5px}
+  body.cockpit #biasCard .gauge-center{margin-top:-40px}
+  body.cockpit #biasCard .bias-stats{margin-top:1px;gap:8px}
+  body.cockpit #biasCard .bstat span{font-size:10px}
+  body.cockpit #biasCard .driver .d-val{font-size:9px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.cockpit #biasCard .drivers{margin-top:6px;gap:4px}
+  body.cockpit #biasCard .driver{font-size:10px;gap:6px}
+  body.cockpit #biasCard .driver .d-lbl{width:48px;font-size:9.5px}
+  body.cockpit #biasCard .driver .d-val{font-size:10px;line-height:1.25}
+  body.cockpit #biasCard>.note{display:none}
+  body.cockpit #biasCard .hr{margin:4px 0}
+  body.cockpit #biasCard #outlookRow{margin:6px 0 2px}
+  body.cockpit #biasCard{display:grid;grid-template-columns:minmax(210px,1.05fr) minmax(130px,.62fr) minmax(0,1.25fr);grid-template-rows:22px 1fr auto;column-gap:10px;row-gap:5px;padding:12px}
+  body.cockpit #biasCard>.kick{grid-column:1/-1;grid-row:1;margin:0;align-self:start}
+  body.cockpit #biasCard .bias-gauge-panel{grid-column:1;grid-row:2;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:0}
+  body.cockpit #biasCard .gauge-wrap{width:100%;max-width:250px;height:145px;margin:0}
+  body.cockpit #biasCard .gauge-wrap svg{height:145px}
+  body.cockpit #biasCard .gauge-center{margin-top:-47px;z-index:1}
+  body.cockpit #biasCard #scoreVal{font-size:32px}
+  body.cockpit #biasCard #scoreVal small{font-size:12px}
+  body.cockpit #biasCard #biasLabel{margin-top:4px;font-size:10px}
+  body.cockpit #biasCard .bias-stats{grid-column:2;grid-row:2;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:9px;margin:0}
+  body.cockpit #biasCard .bstat{text-align:left}
+  body.cockpit #biasCard .bstat b{font-size:18px}
+  body.cockpit #biasCard .bstat span{font-size:9px}
+  body.cockpit #biasCard .drivers{grid-column:3;grid-row:2;display:grid;align-content:center;gap:12px;margin:0}
+  body.cockpit #biasCard .driver{font-size:11px;gap:7px}
+  body.cockpit #biasCard .driver .d-lbl{width:46px;font-size:9px}
+  body.cockpit #biasCard .driver .d-val{font-size:11px;line-height:1.3;white-space:normal;overflow:visible}
+  body.cockpit #biasCard .hr{display:none}
+  body.cockpit #biasCard #outlookRow{grid-column:1/-1;grid-row:3;margin:0;min-width:0;gap:6px}
+  body.cockpit #biasCard .macro-alert-banner{position:absolute;left:10px;right:10px;bottom:36px;z-index:4;margin:0;padding:6px 8px}
+  body.cockpit #precoCard #estPrice{font-size:38px}
+  body.cockpit #precoCard .price-ohlc{gap:5px;margin-top:9px}
+  body.cockpit #precoCard .price-metric{padding:6px 7px}
+  body.cockpit #precoCard .price-metric b{font-size:11px}
+  body.cockpit #precoCard .price-source{font-size:9px;margin-top:7px}
+  body.cockpit #precoCard .mini-ext{display:none}
+  body.cockpit #eventoCard #evtCount{font-size:30px;line-height:1.1}
+  body.cockpit #eventoCard .evt-details{margin-top:5px}
+  body.cockpit #eventoCard .evt-bar{margin:8px 0}
+  body.cockpit #eventoCard .evt-meta{gap:4px;margin:6px 0}
+  body.cockpit #eventoCard #evtHint{display:none}
+  body.cockpit #eventoCard>.btn{margin-top:5px!important;min-height:28px;padding:4px 8px;font-size:10px}
+  body.cockpit #grafico{padding:10px}
+  body.cockpit #grafico .chart-wrap{height:clamp(190px,20vh,220px)}
+  body.cockpit #grafico .chart-hint{display:none}
+  body.cockpit #niveis .lv{padding:4px 6px}
+  body.cockpit #niveis .lv-ctx{font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.cockpit #niveis .level-status{padding:6px 8px;font-size:9.5px;margin-bottom:6px}
+  body.cockpit #niveis .sw-row{padding:0 0 4px!important;font-size:10px}
+  body.cockpit #niveis #lastTouch,body.cockpit #niveis>.note{display:none}
+  body.cockpit #confluencias{overflow:auto}
+  body.cockpit #confluencias>.sub{display:none}
+  body.cockpit #confluencias .grp{margin-bottom:3px;border-radius:8px}
+  body.cockpit #confluencias .grp-h{position:relative;display:flex;flex-wrap:wrap;padding:4px 24px 4px 7px;gap:4px 6px;min-height:36px}
+  body.cockpit #confluencias .grp-h .chev{position:absolute;right:7px;top:5px}
+  body.cockpit #confluencias .grp-h .g-preview{order:2;flex:1 0 100%;min-width:0;padding-left:18px;font:9px/1.15 var(--fm);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.cockpit #confluencias .grp-h .g-nm{font-size:11px}
+  body.cockpit #confluencias .grp-h .g-contrib{font-size:11px}
+  body.cockpit #confluencias .grp-h .pill{font-size:9px;padding:2px 5px}
+  body.cockpit #confluencias .grp-h .g-ct{font-size:9px}
+  body.cockpit #confluencias .sig{padding:6px 8px;font-size:10.5px}
+  body.cockpit #par .pair-head{margin-bottom:5px}
+  body.cockpit #par .pair-row{padding:3px 6px;gap:1px 6px}
+  body.cockpit #par>.note{display:none}
+  body.cockpit #par .pair-more summary{padding:3px 6px}
+  body.cockpit #parametros{padding:10px;display:block}
+  body.cockpit #parametros .kick{font-size:10px;gap:5px;margin-bottom:6px;flex-wrap:nowrap}
+  body.cockpit #parametros .kick .spacer{display:none}
+  body.cockpit #parametros .kick .pill{display:none}
+  body.cockpit #parametros #btnCopyParams{font-size:0;width:24px;min-width:24px;min-height:24px;height:24px;padding:4px;margin-left:auto}
+  body.cockpit #parametros #paramsMeta{font-size:8px;line-height:1.2;margin:0 0 5px!important;max-height:22px;overflow:hidden}
+  body.cockpit #parametros #paramsGrid{display:grid;grid-template-columns:1fr;gap:3px}
+  body.cockpit #parametros .param{display:grid;grid-template-columns:14px minmax(0,1fr) auto;grid-template-areas:"idx nm vl" "idx src src";align-items:center;gap:1px 5px;padding:3px 5px;border-radius:7px}
+  body.cockpit #parametros .param .p-idx{grid-area:idx;align-self:start;padding-top:2px;font-size:8px}
+  body.cockpit #parametros .param .p-nm{grid-area:nm;margin:0;font-size:9px;letter-spacing:.03em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.cockpit #parametros .param .p-vl{grid-area:vl;font-size:11px;line-height:1.05;white-space:nowrap;text-align:right}
+  body.cockpit #parametros .param .p-vl.pending{font-size:8.5px;white-space:nowrap}
+  body.cockpit #parametros .param .p-vl small{font-size:7.5px}
+  body.cockpit #parametros .param .p-src{grid-area:src;margin:0;font-size:8.5px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.cockpit #parametros .param .copy{display:none}
+  body.cockpit #parametros #paramsChecks{display:none}
+  body.cockpit #parametros .param .pill{font-size:7px!important;padding:1px 3px!important}
+  body.cockpit #par .pair-state{font-size:8px}
+  body.cockpit #par>.note{font-size:9px;margin-top:5px}
+  body.cockpit #resumo .decision-head>b{font-size:22px}
+  body.cockpit #resumo .decision-field{padding:5px 6px}
+  body.cockpit #resumo .decision-field span{font-size:9px}
+  body.cockpit #resumo .decision-field b{font-size:12px}
+  body.cockpit #resumo .decision-copy{font-size:10px;line-height:1.35;margin-top:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  body.cockpit #resumo .resumo-actions{margin-top:5px;gap:6px}
+  body.cockpit #resumo .resumo-actions .btn{min-height:27px;padding:5px 8px;font-size:9px}
+  body.cockpit #biasCard{grid-column:1 / span 6;grid-row:1;min-height:0;height:auto}
+  body.cockpit #precoCard{grid-column:7 / span 3;grid-row:1;min-height:0;height:auto}
   body.cockpit #eventoCard{grid-column:10 / span 3;grid-row:1;min-height:0;height:auto}
   body.cockpit #grafico{grid-column:1 / span 8;grid-row:2;height:auto}
   body.cockpit #niveis{grid-column:9 / span 4;grid-row:2;height:auto}
-  body.cockpit #confluencias{grid-column:1 / span 5;grid-row:3;height:auto;overflow:auto}
-  body.cockpit #par{grid-column:6 / span 3;grid-row:3;height:auto}
-  body.cockpit #resumo{display:block;grid-column:9 / span 4;grid-row:3;height:auto;overflow:hidden}
-  body.cockpit #extremos,body.cockpit #vtc,body.cockpit #parametros,body.cockpit #panorama,
+  body.cockpit #confluencias{grid-column:1 / span 4;grid-row:3;height:auto;overflow:auto}
+  body.cockpit #par{grid-column:5 / span 3;grid-row:3;height:auto}
+  body.cockpit #parametros{display:block;grid-column:8 / span 2;grid-row:3;height:auto;overflow:hidden}
+  body.cockpit #resumo{display:block;grid-column:10 / span 3;grid-row:3;height:auto;overflow:hidden}
+  body.cockpit #extremos,body.cockpit #vtc,body.cockpit #panorama,
   body.cockpit #jurosbr,body.cockpit #agendaCard,body.cockpit #configuracoes{display:none}
-  body.cockpit #grafico .chart-wrap{height:clamp(200px,24vh,260px)}
-  body.cockpit #biasCard .gauge-wrap{width:205px;margin-top:-4px}
-  body.cockpit #biasCard .gauge-center{margin-top:-28px}
-  body.cockpit #biasCard .drivers{margin-top:8px}
+  body.cockpit #grafico .chart-wrap{height:clamp(180px,18vh,195px)}
+  body.cockpit footer{display:none}
+  body.cockpit #biasCard .gauge-wrap{width:150px;height:90px;margin-top:-5px}
+  body.cockpit #biasCard .gauge-wrap svg{height:90px}
+  body.cockpit #biasCard .gauge-center{margin-top:-40px}
+  body.cockpit #biasCard .drivers{margin-top:4px;gap:3px}
   body.cockpit #biasCard .note{display:none}
-  body.cockpit #biasCard .macro-alert-banner{margin-top:6px;padding:7px 9px}
-  body.cockpit #niveis .lv{padding:6px 7px}
+  body.cockpit #biasCard .macro-alert-banner{margin-top:5px;padding:6px 8px}
+  body.cockpit #niveis .lv{padding:4px 6px}
   body.cockpit #niveis .sw-row{padding:0 0 4px}
-  body.cockpit #niveis .level-status{padding:7px;font-size:10px}
+  body.cockpit #niveis .level-status{padding:6px;font-size:9.5px}
   body.cockpit #par .par-tile{padding:8px}
-  body.cockpit #par .note{font-size:10px}
+  body.cockpit #par .kick{margin-bottom:7px}
+  body.cockpit #par .pair-row{padding:2px 6px;line-height:1.05}
+  body.cockpit #par .note{display:none}
   body.cockpit #resumo #resumoText{font-size:12px;line-height:1.45;max-height:92px;overflow:hidden}
-  body.cockpit #resumo .resumo-actions{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
-  body.cockpit #resumo .resumo-actions .btn{min-height:30px;padding:6px 9px;font-size:10px}
+  body.cockpit #resumo .kick{margin-bottom:7px}
+  body.cockpit #resumo .resumo-actions{margin-top:5px;display:flex;gap:6px;flex-wrap:wrap}
+  body.cockpit #resumo .resumo-actions .btn{min-height:27px;padding:5px 8px;font-size:9px}
 }
 @media (min-width:1600px) and (min-height:850px) and (max-height:980px){
   body.cockpit main{padding-top:12px}
@@ -356,11 +466,11 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   body.cockpit .kick{margin-bottom:7px}
   body.cockpit #biasCard .gauge-wrap{width:170px}
   body.cockpit #biasCard .bias-stats{margin-top:5px;gap:9px}
-  body.cockpit #biasCard .drivers{display:none}
-  body.cockpit #precoCard #estPrice{font-size:38px}
+  body.cockpit #biasCard .drivers{display:grid}
+  body.cockpit #precoCard #estPrice{font-size:34px}
   body.cockpit #grafico .chart-wrap{height:190px}
   body.cockpit #niveis .lv{padding:4px 6px}
-  body.cockpit #niveis .level-status{display:none}
+  body.cockpit #niveis .level-status{display:block}
   body.cockpit #resumo .note{font-size:10px}
 }
 @media (min-width:1600px) and (min-height:850px){
@@ -423,13 +533,30 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 #parMarker{position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:var(--ink);
   border:3px solid var(--bg0);transform:translate(-50%,-50%);transition:left .8s cubic-bezier(.22,1.2,.36,1);box-shadow:0 0 10px rgba(233,244,244,.5)}
 .par-scale{display:flex;justify-content:space-between;font-family:var(--fm);font-size:9px;color:var(--faint);margin:0 4px}
+.pair-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 7px}
+.pair-head>div{display:flex;align-items:baseline;gap:4px}
+.pair-head b{font:600 14px var(--fm);font-variant-numeric:tabular-nums}
+.pair-head small{font:9px var(--fm);color:var(--faint)}
+.pair-list{display:grid;gap:4px;min-width:0}
+.pair-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--deep);min-width:0}
+.pair-row.stale{border-color:rgba(244,184,91,.22)}
+.pair-name{font:600 10px var(--fm);color:var(--ink)}
+.pair-value{font:11px var(--fm);color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.pair-change{font:600 11px var(--fm);font-variant-numeric:tabular-nums}
+.pair-state{font:9px var(--fm);color:var(--faint);text-align:right}
+.pair-row.stale .pair-change,.pair-row.stale .pair-value{color:var(--amber)}
+.pair-more{border:1px solid var(--line);border-radius:8px;background:var(--deep)}
+.pair-more summary{padding:5px 8px;color:var(--teal);font:600 9px var(--fm);cursor:pointer;list-style-position:inside}
+.pair-more-list{display:grid;gap:4px;padding:0 5px 5px;max-height:100px;overflow:auto}
 .par-score-line{text-align:center;margin-top:12px}
 #parScore{font-family:var(--fm);font-size:24px;font-weight:600}
 
 /* ═══════════════ CONFLUÊNCIAS (acordeão) ═══════════════ */
 .grp{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--deep);overflow:hidden;transition:border-color .2s}
 .grp:hover{border-color:var(--line2)}
-.grp-h{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;text-align:left}
+.grp-h{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;width:100%;padding:8px 30px 8px 12px;text-align:left}
+.grp-h .chev{position:absolute;right:9px;top:10px}
+.grp-h .g-preview{order:2;flex:1 0 100%;min-width:0;padding-left:18px;font:9px/1.15 var(--fm);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .grp-h .g-nm{font-weight:600;font-size:13.5px}
 .grp-h .g-ct{font-family:var(--fm);font-size:10px;color:var(--faint)}
 .grp-h .g-sp{flex:1}
@@ -443,6 +570,7 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 .sig .s-nm{flex:1;min-width:110px;color:var(--muted)}
 .sig .s-peso{font-family:var(--fm);font-size:9.5px;color:var(--faint);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
 .sig .s-var{font-family:var(--fm);font-size:12px;font-weight:600;width:74px;text-align:right}
+.sig .s-preco{font-family:var(--fm);font-size:10px;color:var(--muted);width:72px;text-align:right}
 .sig .s-dir{font-size:10px;color:var(--faint);width:118px;text-align:right;font-family:var(--fm)}
 .sig.stale .s-nm,.sig.stale .s-var{opacity:.5}
 @media (max-width:480px){.sig .s-dir{width:100%;text-align:left;padding-left:2px}}
@@ -485,6 +613,14 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 #resumoText{white-space:pre-wrap;font-family:var(--fm);font-size:12px;line-height:1.7;color:var(--muted);
   background:var(--deep);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;padding:14px;max-height:250px;overflow-y:auto}
 .resumo-actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.decision-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:1px 0 9px}
+.decision-head>b{font:700 24px/1 var(--fm);color:var(--amber);letter-spacing:.04em}
+.decision-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.decision-field{min-width:0;padding:7px 8px;background:var(--deep);border:1px solid var(--line);border-radius:8px}
+.decision-field span{display:block;font:600 8.5px var(--fm);letter-spacing:.07em;color:var(--faint)}
+.decision-field b{display:block;margin-top:3px;font:600 12px var(--fm);color:var(--ink)}
+.decision-copy{margin-top:7px;font-size:10px;line-height:1.4;color:var(--muted)}
+#resumoText.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;background:transparent}
 
 /* ═══════════════ AGENDA ═══════════════ */
 .ag-row{display:flex;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--deep);margin-bottom:10px;flex-wrap:wrap;transition:.2s}
@@ -521,8 +657,10 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 /* ═══════════════ NAV INFERIOR MOBILE ═══════════════ */
 #bnav{position:fixed;left:0;right:0;bottom:0;z-index:65;display:none;height:calc(64px + env(safe-area-inset-bottom,0px));
   padding-bottom:env(safe-area-inset-bottom,0px);background:rgba(9,15,22,.92);backdrop-filter:blur(14px);
-  border-top:1px solid var(--line);grid-template-columns:repeat(7,1fr)}
-@media (max-width:1199px){#bnav{display:grid}}
+  border-top:1px solid var(--line);display:flex;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+#bnav::-webkit-scrollbar{display:none}
+#bnav .bn{flex:0 0 58px}
+@media (max-width:1199px){#bnav{display:flex}}
 .bn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--faint);font-size:9px;font-family:var(--fm);letter-spacing:.04em;position:relative}
 .bn svg.ic{width:18px;height:18px}
 .bn.active{color:var(--teal)}
@@ -609,13 +747,34 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 @media(max-width:767px){#parametros .kick .spacer{display:none}#btnCopyParams{width:100%;justify-content:center}}
 
 .chart-source-note{margin-top:8px;font-size:10px;line-height:1.45;color:var(--faint)}
+@media (max-width:767px){
+  #hdr .hdr-row{height:auto;min-height:88px;padding:6px 10px;gap:6px;flex-wrap:wrap;align-content:center}
+  #hdr .brand{order:0}
+  #hdr .hdr-actions{order:1;margin-left:auto;gap:4px}
+  #hdr .hdr-actions #btnCockpit{display:none}
+  #hdr #marketChip{order:2;max-width:112px;font-size:8px;padding:3px 6px;overflow:hidden;text-overflow:ellipsis}
+  #hdr .sess{display:block!important;order:3;font-size:8px;padding:3px 5px}
+  #hdr .hdr-clock{order:4;margin-left:auto;gap:0;flex:none}
+  #hdr #clock{font-size:16px}
+  #hdr .hdr-clock{flex-direction:column;align-items:flex-end;gap:0}
+  #hdr #clockDate{display:block!important;font-size:8px;line-height:1.1}
+  #hdr .conn{display:flex!important;gap:4px;margin-top:1px}
+  #hdr .conn span.dot{display:block!important;width:6px;height:6px}
+  #hdr .conn span#connLabel{display:inline!important;font-size:7px;letter-spacing:.05em}
+  #hdr #bcbChip{display:none}
+  #biasCard .glow{display:none}
+  #precoCard .price-ohlc{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  #precoCard .price-metric{min-width:0;padding:6px 8px}
+  #precoCard #priceChange{font-size:10px;white-space:normal;overflow-wrap:anywhere}
+}
 </style>
+<link rel="stylesheet" href="/charral-reference-skin.css">
 </head>
 <body>
 
 <!-- sprite de ícones (stroke = currentColor) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-<symbol id="i-logo" viewBox="0 0 24 24"><line x1="12" y1="3" x2="12" y2="21"/><rect x="8" y="8" width="8" height="8" rx="1.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-logo" viewBox="0 0 32 28"><rect x="1" y="15" width="7" height="12" rx="1" fill="currentColor" stroke="none"/><rect x="12" y="8" width="7" height="19" rx="1" fill="currentColor" stroke="none"/><rect x="23" y="1" width="7" height="26" rx="1" fill="currentColor" stroke="none"/></symbol>
 <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 14a8 8 0 1 1 16 0"/><line x1="12" y1="14" x2="16" y2="9"/><circle cx="12" cy="14" r="1.4" fill="currentColor"/></symbol>
 <symbol id="i-chart" viewBox="0 0 24 24"><line x1="7" y1="4" x2="7" y2="20"/><rect x="4.5" y="8" width="5" height="7" rx="1"/><line x1="17" y1="3" x2="17" y2="21"/><rect x="14.5" y="7" width="5" height="8" rx="1"/></symbol>
 <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></symbol>
@@ -656,9 +815,10 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
   <div class="hdr-row">
     <div class="brand">
       <span class="mark"><svg class="ic" style="color:var(--green)"><use href="#i-logo"/></svg></span>
-      <div><b>CHARRAL</b><small>Central de Operações</small></div>
+      <div><b>CHARRAL</b></div><span class="brand-divider" aria-hidden="true"></span><small class="brand-subtitle">CENTRAL DE OPERAÇÕES</small>
     </div>
-    <span class="sess">WDO · F27</span>
+    <span class="sess" id="sessionContract">WDO · F27</span>
+    <span class="chip market-chip closed" id="marketChip" title="Estado do pregão B3">MERCADO FECHADO</span>
     <span class="chip bcb" id="bcbChip" title="BCB atuou no mercado de câmbio hoje"><svg class="ic" style="width:13px;height:13px"><use href="#i-zap"/></svg>BCB atuou</span>
     <div class="hdr-clock">
       <span id="clock" class="mono">--:--:--</span>
@@ -666,7 +826,7 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <span class="conn" id="connWrap"><span class="dot"></span><span id="connLabel">CONECTANDO</span></span>
     </div>
     <div class="hdr-actions">
-      <button class="chip evt" id="evtChip" title="Próximo evento 3 estrelas — ir para agenda"><svg class="ic" style="width:13px;height:13px"><use href="#i-star"/></svg><span id="evtChipTime">3★ em 1h17min</span></button>
+      <button class="chip evt" id="evtChip" title="Proximo evento 3 estrelas - ir para agenda"><svg class="ic" style="width:13px;height:13px"><use href="#i-star"/></svg><span id="evtChipTime">3★ em 1h17min</span></button>
       <button class="ibtn" id="btnSound" aria-pressed="true" title="Som dos alertas (ligado)"><svg class="ic"><use href="#i-vol"/></svg></button>
       <button class="ibtn" id="btnWake" aria-pressed="false" title="Manter tela acesa (Wake Lock)"><svg class="ic"><use href="#i-sun"/></svg></button>
       <button class="chip" id="btnCockpit" aria-pressed="true" title="Alternar entre cockpit e visão completa">Cockpit</button>
@@ -679,14 +839,14 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 <!-- ══ SIDEBAR ≥1200 — scrollspy ativo ══ -->
 <nav id="side" aria-label="Navegação principal">
   <div class="nav-k">Navegação principal</div>
-  <a class="nlink active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Operação</a>
-  <a class="nlink" href="#grafico" data-spy="grafico"><svg class="ic"><use href="#i-chart"/></svg>Gráfico</a>
+  <a class="nlink active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Operações</a>
+  <a class="nlink" href="#grafico" data-spy="grafico"><svg class="ic"><use href="#i-chart"/></svg>WDO / DOL</a>
+  <a class="nlink" href="#confluencias" data-spy="confluencias"><svg class="ic"><use href="#i-layers"/></svg>Confluências</a>
   <a class="nlink" href="#niveis" data-spy="niveis"><svg class="ic"><use href="#i-target"/></svg>Níveis</a>
+  <a class="nlink" href="#agendaCard" data-spy="agendaCard"><svg class="ic"><use href="#i-cal"/></svg>Agenda</a>
   <a class="nlink" href="#extremos" data-spy="extremos"><svg class="ic"><use href="#i-ext"/></svg>Extremos</a>
   <a class="nlink" href="#vtc" data-spy="vtc"><svg class="ic"><use href="#i-wave"/></svg>VTC / PTAX</a>
-  <a class="nlink" href="#confluencias" data-spy="confluencias"><svg class="ic"><use href="#i-layers"/></svg>Análise</a>
   <a class="nlink" href="#parametros" data-spy="parametros"><svg class="ic"><use href="#i-db"/></svg>Dados</a>
-  <a class="nlink" href="#agendaCard" data-spy="agendaCard"><svg class="ic"><use href="#i-cal"/></svg>Agenda</a>
   <a class="nlink" href="#configuracoes" data-spy="configuracoes"><svg class="ic"><use href="#i-cog"/></svg>Configurações</a>
   <div class="side-foot">
     <div class="row"><span>WDO est.</span><b class="mono" id="sidePrice">—</b></div>
@@ -697,10 +857,10 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 
 <main>
 <div class="grid" id="operacao">
-  <!-- ══ ROW 1 · #operacao ══ -->
-  <section class="card c5" id="biasCard" aria-label="Viés do dólar">
+<div class="cockpit-row cockpit-row-top" aria-label="Panorama operacional"><section class="card c5" id="biasCard" aria-label="Viés do dólar">
     <div class="glow"></div>
-    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência internacional — viés do dólar</div>
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>VIÉS DO DÓLAR</div>
+    <div class="bias-gauge-panel">
     <div class="gauge-wrap">
       <svg viewBox="0 0 260 152" role="img" aria-label="Medidor de viés de −100 vendido a +100 comprado">
         <defs><linearGradient id="gg" x1="0" y1="0" x2="1" y2="0">
@@ -725,18 +885,19 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <div id="scoreVal" class="nt">—</div>
       <span class="pill a" id="biasLabel">AGUARDANDO MOTOR</span>
     </div>
+    </div>
     <div id="outlookRow"><span class="pill a" id="outlookLabel">AGUARDAR</span><span class="sub" id="outlookReason">Aguardando dados do pregão.</span></div>
     <div class="bias-stats">
       <div class="bstat"><b class="mono" id="agreeVal">—</b><span>concordância</span></div>
-      <div class="bstat"><b class="mono" id="freshVal">—</b><span>cobertura ≤ 15 min</span></div>
-      <div class="bstat"><b class="mono" style="color:var(--red)">VENDIDO</b><span>−100</span></div>
-      <div class="bstat"><b class="mono" style="color:var(--green)">COMPRADO</b><span>+100</span></div>
+      <div class="bstat"><b class="mono" id="confidenceVal">N/C</b><span>CONFIAN&#199;A</span><div class="metric-track"><i id="confidenceFill"></i></div></div>
+      <div class="bstat"><b class="mono" id="freshVal">—</b><span>COBERTURA</span><div class="metric-track"><i id="coverageFill"></i></div></div>
     </div>
     <div class="hr"></div>
     <div class="drivers">
       <div class="driver"><svg class="ic up"><use href="#i-up"/></svg><span class="d-lbl">A FAVOR</span><span class="d-val" id="driversFor">Aguardando sinais reais do motor.</span></div>
       <div class="driver"><svg class="ic dn"><use href="#i-dn"/></svg><span class="d-lbl">CONTRA</span><span class="d-val" id="driversAgainst">Aguardando sinais reais do motor.</span></div>
     </div>
+    <div class="driver-list" id="driverRows" aria-label="Drivers atuais do vies"><div class="driver-empty">Aguardando sinais frescos do motor.</div></div>
     <div id="macroAlertBanner" class="macro-alert-banner" role="alert" aria-live="assertive" aria-atomic="true">
       <div class="macro-alert-head"><span>CHARRAL &#183; ALERTA MACRO &#183; FOR&#199;A EXTREMA</span><b id="macroAlertTitle">&#8212;</b></div>
       <div class="macro-alert-meta" id="macroAlertMeta"></div>
@@ -749,26 +910,27 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <p>Janela de notícia 3 estrelas ativa — o painel fica suspenso entre 15 min antes e 5 min depois do dado.</p>
       <span id="suspendCount" class="mono">00:00</span>
     </div></div>
-  </section>
-
-  <section class="card c4" id="precoCard" aria-label="Preço estimado WDO">
-    <div class="kick"><svg class="ic"><use href="#i-radio"/></svg>WDO estimado<span class="spacer"></span><span class="pill a">AGUARDANDO</span></div>
+  </section><section class="card c4" id="precoCard" aria-label="Preço WDO e último fechamento">
+    <div class="kick"><svg class="ic"><use href="#i-radio"/></svg>WDO · DOL B3<span class="spacer"></span><span class="pill a" id="priceState">INDISPONÍVEL</span></div>
     <div id="estPrice">—</div>
-    <div class="price-sub">
-      <span>spot <b id="spotVal">—</b></span>
-      <span>+ basis <b id="basisVal">—</b></span>
+    <div class="price-sub" id="priceBasisLine" hidden>
+      <span><span id="spotLabel">Spot</span> <b id="spotVal">—</b></span>
+      <span>basis <b id="basisVal">—</b></span>
     </div>
-    <div class="price-sub">
-      <span><span id="dolRefSymbol">DOL B3</span> <b id="dolRefVal">—</b> <span style="color:var(--faint)">(15 min de atraso)</span></span>
+    <div class="price-ohlc" id="priceOhlc">
+      <div class="price-metric"><span>ABERTURA</span><b id="priceOpen">—</b></div>
+      <div class="price-metric"><span>MÁXIMA</span><b id="priceHigh">—</b></div>
+      <div class="price-metric"><span>MÍNIMA</span><b id="priceLow">—</b></div>
+      <div class="price-metric"><span>VAR. DIA</span><b id="priceChange">—</b></div>
     </div>
-    <div class="price-sub"><span style="color:var(--faint)">fonte <b id="estUpdated" class="mono">aguardando feed</b> · horário informado pelo backend</span></div>
+    <div class="price-source" id="priceSourceMeta">Aguardando fonte e data do último negócio.</div>
+    <div class="price-source" id="dolClose"></div>
     <div class="mini-ext" id="miniExt"></div>
-  </section>
-
-  <section class="card c3" id="eventoCard" aria-label="Próximo evento 3 estrelas">
-    <div class="kick"><svg class="ic"><use href="#i-star"/></svg>Próximo evento 3★</div>
+  </section><section class="card c3" id="eventoCard" aria-label="Próximo evento 3 estrelas">
+    <div class="kick"><svg class="ic"><use href="#i-star"/></svg>EVENTO ECON&#212;MICO</div>
     <div id="evtCount" class="mono">—</div>
     <div class="sub" id="evtName" style="margin-top:4px">Aguardando agenda econômica Brasil/EUA.</div>
+    <div class="evt-details"><span class="pill" id="evtCountry">PAÍS —</span><span class="pill a" id="evtImpact">IMPACTO —</span></div>
     <div class="evt-bar"><i id="evtBar"></i></div>
     <div class="evt-meta">
       <span class="pill b">prev. <b class="mono" id="evtPrev">—</b></span>
@@ -777,9 +939,8 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     </div>
     <p class="note" id="evtHint">Sem evento confirmado.</p>
     <a href="#agendaCard" class="btn btn-sm" style="margin-top:12px;width:100%">Agenda completa <svg class="ic" style="width:13px;height:13px"><use href="#i-chev"/></svg></a>
-  </section>
-
-  <section class="card c8" id="grafico" aria-label="Gráfico intradiário">
+  </section></div>
+<div class="cockpit-row cockpit-row-middle" aria-label="Grafico e niveis operacionais"><section class="card c8" id="grafico" aria-label="Gráfico intradiário">
     <div class="kick"><svg class="ic"><use href="#i-chart"/></svg><span id="chartTitle">USD/BRL à vista</span><span class="spacer"></span><span class="pill a" id="chartStatus">AGUARDANDO</span></div>
     <div class="chart-source-note" id="chartSourceNote" aria-live="polite">Aguardando velas de USD/BRL.</div>
     <div class="chart-top">
@@ -799,28 +960,53 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     </div>
     <p id="chartLegend">—</p>
     <p class="chart-hint">Velas diárias oficiais do Mini Dólar (WDO) · seta para percorrer o histórico.</p>
-  </section>
-
-  <section class="card c4" id="niveis" aria-label="Níveis do indicador">
-    <div class="kick"><svg class="ic"><use href="#i-target"/></svg>Níveis — CHARRAL Frajola<span class="spacer"></span><span class="pill b" title="Deslocamento fixo da fórmula Frajola: máxima e mínima em ±24 pontos">F10 ±24 pts</span></div>
+  </section><section class="card c4" id="niveis" aria-label="Níveis do indicador">
+    <div class="kick"><svg class="ic"><use href="#i-target"/></svg>NÍVEIS OPERACIONAIS<span class="spacer"></span><span class="pill b" title="Deslocamento fixo da fórmula Frajola: máxima e mínima em ±24 pontos">F10 ±24 pts</span></div>
     <div class="sw-row" style="padding:2px 0 8px"><span style="display:flex;align-items:center;gap:7px"><svg class="ic" style="width:14px;height:14px;color:var(--teal)"><use href="#i-vol"/></svg>Voz de toque</span><input type="checkbox" class="sw" id="voiceToggle" checked aria-label="Voz de toque"></div>
     <div id="levelStatus" class="level-status">Aguardando fechamento DOL cheio e base diária validada.</div>
     <div id="levelRows"><p class="note">Aguardando níveis reais do backend.</p></div>
     <div id="lastTouch">Nenhum toque registrado nesta sessão.</div>
     <p class="note" style="margin-top:8px">Níveis fixos do pregão — mesmas fórmulas do indicador e da planilha.</p>
-  </section>
-
-  <section class="card c4" id="par" aria-label="Confluência cambial Euro e moedas emergentes">
-    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência cambial — EUR × emergentes</div>
-    <div class="par-tiles">
-      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUR/USD</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
-      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">USD/MXN</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
+  </section></div>
+<div class="cockpit-row cockpit-row-bottom" aria-label="Confluencias, forca relativa e decisao"><section class="card c5" id="confluencias" aria-label="CONFLUÊNCIAS">
+    <div class="kick"><svg class="ic"><use href="#i-layers"/></svg>CONFLU&#202;NCIAS</div>
+    <p class="sub" style="margin-bottom:10px">Toque no grupo para expandir os sinais — peso e contribuição de cada sinal no score.</p>
+    <div class="groups-table-head" aria-hidden="true"><span>GRUPO</span><span>INDICADOR / REFERÊNCIA</span><span>ATIVOS</span><span>PONTOS</span><span>SINAL</span></div>
+    <div id="groupsWrap"><p class="note">Aguardando sinais do motor de confluências.</p></div>
+  </section><section class="card c3" id="par" aria-label="FORÇA RELATIVA — PRINCIPAIS PARES cambiais">
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>FOR&#199;A RELATIVA - PRINCIPAIS PARES</div>
+    <div class="pair-head"><span class="pill a" id="parLabel">AGUARDANDO</span><div><b class="mono" id="parScore">—</b><small>/100 relativo</small></div></div>
+    <div class="pair-list" id="pairRows"><p class="note">Aguardando pares cambiais.</p></div>
+    <p class="note" id="parNote">Valores antigos ficam apenas como referência e não entram no escore.</p>
+  </section><section class="card c4" id="resumo" aria-label="RESUMO DA DECISÃO operacional">
+    <div class="kick"><svg class="ic"><use href="#i-wa"/></svg>RESUMO DA DECIS&#195;O<span class="spacer"></span><span class="pill a" id="decisionStatus">AGUARDAR</span></div>
+    <div class="decision-head"><b id="decisionLabel">AGUARDAR</b><span class="sub" id="decisionBias">Viés não confirmado</span></div>
+    <div class="decision-grid">
+      <div class="decision-field"><span>CONFIANÇA</span><b id="decisionConfidence">N/C</b></div>
+      <div class="decision-field"><span>COBERTURA</span><b id="decisionCoverage">—</b></div>
+      <div class="decision-field"><span>CONCORDÂNCIA</span><b id="decisionAgreement">—</b></div>
     </div>
-    <div class="par-meter"><span id="parMarker" style="left:66%"></span></div>
-    <div class="par-scale"><span>−100</span><span>0</span><span>+100</span></div>
-    <div class="par-score-line"><span id="parScore" class="nt">—</span><span class="sub"> /100</span><br><span class="pill a" id="parLabel" style="margin-top:6px">AGUARDANDO PAR</span></div>
-    <p class="note" id="parCrosses" style="margin-top:8px">EUR/MXN &mdash; &#183; EUR/BRL &mdash;</p><p class="note" id="parNote" style="margin-top:6px">Aguardando dados cambiais reais e frescos de euro, peso mexicano e real.</p>
-  </section>
+    <p class="decision-copy" id="decisionScenario">Aguardando dados suficientes para avaliar o cenário.</p>
+    <p class="decision-copy" id="decisionStrategy">Estratégia não sugerida sem confirmação dos dados e níveis.</p>
+    <div id="resumoText" class="sr-only">Aguardando resumo de decisão.</div>
+    <div class="resumo-actions">
+      <button class="btn btn-pri btn-sm" id="btnOuvir"><svg class="ic" style="width:14px;height:14px"><use href="#i-play"/></svg><span>Ouvir resumo</span></button>
+      <button class="btn btn-sm" id="btnCopiarResumo"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar resumo</button>
+    </div>
+  </section></div>
+
+  <!-- ══ ROW 1 · #operacao ══ -->
+
+
+
+
+
+
+
+
+
+
+
 
   <section class="card c4" id="extremos" aria-label="Extremos do dia anterior">
     <div class="kick"><svg class="ic"><use href="#i-ext"/></svg>Extremos D-1<span class="spacer"></span><span class="pill a">ALERTA SEMPRE ATIVO</span></div>
@@ -840,17 +1026,13 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
   </section>
 
   <section class="card c12" id="parametros" aria-label="Parâmetros diários do indicador">
-    <div class="kick"><svg class="ic"><use href="#i-lock"/></svg>Parâmetros diários do indicador<span class="spacer"></span><span class="pill b">FIXO · 20h / 08:55</span><span class="pill">F10 ±24 pts</span><button class="btn btn-pri btn-sm" id="btnCopyParams"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar parâmetros</button></div>
+    <div class="kick"><svg class="ic"><use href="#i-lock"/></svg>Parâmetros do dia<span class="spacer"></span><span class="pill b">FIXO · 20h / 08:55</span><span class="pill">F10 ±24 pts</span><button class="btn btn-pri btn-sm" id="btnCopyParams"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar parâmetros</button></div>
     <p class="sub" id="paramsMeta" style="margin-bottom:12px">Aguardando datas e coleta confirmadas pelo backend.</p>
     <div class="params" id="paramsGrid"><p class="note">Aguardando os cinco parâmetros com origem validada.</p></div>
     <div class="anti" id="paramsChecks">Aguardando validações de origem do backend.</div>
   </section>
 
-  <section class="card c5" id="confluencias" aria-label="Confluências agrupadas">
-    <div class="kick"><svg class="ic"><use href="#i-layers"/></svg>Confluências agrupadas</div>
-    <p class="sub" style="margin-bottom:10px">Toque no grupo para expandir os sinais — peso e contribuição de cada sinal no score.</p>
-    <div id="groupsWrap"><p class="note">Aguardando sinais do motor de confluências.</p></div>
-  </section>
+
 
   <!-- CARD: PANORAMA GLOBAL — BIND: câmbio global, juros EUA (ZF/ZN), futuros ES/NQ (sparkline intradiário). -->
   <section class="card c4" id="panorama" aria-label="Panorama global">
@@ -888,14 +1070,7 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 
   <!-- ══ ROW 5 · PARÂMETROS + RESUMO ══ -->
 <!-- CARD: RESUMO PRÉ-ABERTURA — BIND: texto gerado pelo backend às 08:56; TTS pt-BR + copiar p/ WhatsApp. -->
-  <section class="card c5" id="resumo" aria-label="Resumo de pré-abertura">
-    <div class="kick"><svg class="ic"><use href="#i-wa"/></svg>Resumo de pré-abertura<span class="spacer"></span><span class="pill">08:56</span></div>
-    <div id="resumoText">Aguardando resumo real do backend para este pregão.</div>
-    <div class="resumo-actions">
-      <button class="btn btn-pri btn-sm" id="btnOuvir"><svg class="ic" style="width:14px;height:14px"><use href="#i-play"/></svg><span>Ouvir resumo</span></button>
-      <button class="btn btn-sm" id="btnCopiarResumo"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar p/ WhatsApp</button>
-    </div>
-  </section>
+
 
   <!-- ══ ROW 6 · AGENDA ══ -->
   <!-- CARD: AGENDA DO DIA — BIND: calendário econômico 3★; estados aguardando→em breve (T−15)→divulgado;
@@ -909,7 +1084,7 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 
   <!-- ══ ROW 7 · CONFIGURAÇÕES ══ -->
   <!-- CARD: CONFIGURACOES - BIND: login administrativo no backend, API WhatsApp, destino, preferencias e parametros do VTC -->
-       quais alertas enviar, VTC stress/deltas, FRP0 manual, distância de aproximação. Persistir no backend. -->
+  <!-- BIND: preferências de alerta, VTC stress/deltas, FRP0 manual e distância de aproximação. -->
   <section class="card c12" id="configuracoes" aria-label="Configurações">
     <div class="kick"><svg class="ic"><use href="#i-cog"/></svg>Configurações</div>
     <p class="sub">Destino dos alertas e quais avisos o sistema envia. Toques e WhatsApp rodam no servidor; aproximacao, audio e voz dependem do painel aberto.</p>
@@ -1002,8 +1177,11 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 
 <!-- nav inferior mobile/tablet -->
 <nav id="bnav" aria-label="Navegação móvel">
-  <a class="bn active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Viés</a>
+  <a class="bn active" href="#operacao" data-spy="operacao"><svg class="ic"><use href="#i-gauge"/></svg>Operação</a>
+  <a class="bn" href="#precoCard" data-spy="precoCard"><svg class="ic"><use href="#i-dollar-sign"/></svg>WDO/DOL</a>
+  <a class="bn" href="#confluencias" data-spy="confluencias"><svg class="ic"><use href="#i-layers"/></svg>Confluências</a>
   <a class="bn" href="#niveis" data-spy="niveis"><svg class="ic"><use href="#i-target"/></svg>Níveis</a>
+  <a class="bn" href="#parametros" data-spy="parametros"><svg class="ic"><use href="#i-database"/></svg>Dados</a>
   <a class="bn" href="#extremos" data-spy="extremos"><svg class="ic"><use href="#i-ext"/></svg>Extremos</a>
   <a class="bn" href="#vtc" data-spy="vtc"><svg class="ic"><use href="#i-wave"/></svg>VTC</a>
   <a class="bn" href="#grafico" data-spy="grafico"><svg class="ic"><use href="#i-chart"/></svg>Gráfico</a>

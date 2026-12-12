@@ -160,6 +160,42 @@ def fetch_quotes():
     return out
 
 
+def read_market_reference(name):
+    try:
+        value = json.loads((DATA_DIR / f"market_{name}.json").read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_market_reference(name, value):
+    target = DATA_DIR / f"market_{name}.json"
+    temporary = target.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        temporary.replace(target)
+    except (OSError, ValueError) as exc:
+        print(f"[market cache] {name}: {exc}", flush=True)
+
+
+def merge_market_quotes(saved, fetched):
+    """Keep each newest observation; only the current fetch can activate it."""
+    merged = {ticker: {**row, "displayOnly": True} for ticker, row in saved.items()}
+    for ticker, row in fetched.items():
+        stamp = row["ts"]
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=UTC)
+        previous = merged.get(ticker)
+        if (not previous or stamp >= previous["ts"]) and all(
+            math.isfinite(row[key]) and row[key] != 0 for key in ("price", "prev")
+        ):
+            hour_ago = row.get("hour_ago")
+            merged[ticker] = {**row, "ts": stamp, "hour_ago": (
+                hour_ago if hour_ago and math.isfinite(hour_ago) else None
+            )}
+    return merged
+
+
 def evaluate_macro_alert(rows, score, concordance, fresh_pct, pair, bcb_flag, now_brt):
     """Extreme macro confluence filter; not a statistical probability."""
     result = {
@@ -270,7 +306,7 @@ def compute_bias(quotes, now_brt, bcb_flag):
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
             age = (now_utc - ts.astimezone(UTC)).total_seconds() / 60
-            fresh = 0 <= age <= 30
+            fresh = 0 <= age <= 30 and not q.get("displayOnly")
             combined = 0.6 * change + 0.4 * change60 if q["hour_ago"] else change
             z = combined / vol if vol else 0.0
             s = math.tanh(z / 1.2)
@@ -282,6 +318,8 @@ def compute_bias(quotes, now_brt, bcb_flag):
                 "change60": round(change60, 2),
                 "contribution": round(contribution, 2),
                 "ageMin": round(age),
+                "observedAt": ts.isoformat(),
+                "source": "Yahoo Finance · velas de 5 min",
                 "stale": not fresh,
                 "active": eff_weight > 0,
                 "effWeight": eff_weight,
@@ -788,11 +826,15 @@ def fetch_binance_usdbrl():
 
 def fetch_wdo_chart():
     now = datetime.now(BRT)
-    session_day = now.date()
     closed_day = now.date()
     if not dia_util_b3(closed_day) or now.time() < dtime(20):
         closed_day = ultimo_dia_util(closed_day)
     cache = dict(_WDO_DAILY_CACHE)
+    if not cache["candles"]:
+        saved = read_market_reference("wdo").get("candles") or []
+        if saved:
+            cache.update(candles=saved, session=saved[-1]["date"])
+            _WDO_DAILY_CACHE.update(cache)
     retry_after = 1800 if now.time() >= dtime(20) else 4 * 3600
     due = (cache["requestedDay"] != closed_day.isoformat()
            or time.time() - cache["attemptedAt"] >= retry_after)
@@ -801,11 +843,15 @@ def fetch_wdo_chart():
         _WDO_DAILY_CACHE.update(attemptedAt=cache["attemptedAt"], requestedDay=cache["requestedDay"])
         try:
             candles = fetch_investing_daily("WDO", closed_day)
-            if not candles:
-                candles = fetch_brapi_wdo_daily(closed_day)
+            if not candles or candles[-1]["date"] < closed_day.isoformat():
+                fallback = fetch_brapi_wdo_daily(closed_day)
+                if fallback and (not candles or fallback[-1]["date"] > candles[-1]["date"]):
+                    candles = fallback
             # Exibe todo o histórico disponível, mas não o rotula como atual
             # quando a publicação EOD da Brapi ainda está atrasada.
-            if candles:
+            if candles and (not cache["session"] or candles[-1]["date"] >= cache["session"]):
+                if candles != cache["candles"]:
+                    save_market_reference("wdo", {"candles": candles})
                 cache.update(loadedAt=time.time(), session=candles[-1].get("date"), candles=candles)
                 _WDO_DAILY_CACHE.update(cache)
         except Exception as exc:
@@ -823,7 +869,9 @@ def fetch_wdo_chart():
     status = "closed" if session == closed_day.isoformat() and wdo else "delayed" if wdo else "empty"
     return {
         "session": session, "expectedSession": closed_day.isoformat(),
-        "marketOpen": False, "status": status, "source": "brapi WDO · fim do dia",
+        "marketOpen": wdo_session(now)[1], "status": status,
+        "source": wdo[-1].get("source", "WDO · fim do dia") if wdo else None,
+        "lastCandleAt": wdo[-1]["time"] if wdo else None,
         "symbol": wdo[-1]["symbol"] if wdo else _simbolo_wdo_vigente(closed_day),
         "candles": wdo,
         "reference": {
@@ -1566,11 +1614,19 @@ def calibrar_basis(mesa):
 
 def price_loop():
     mesa = None
+    last_spot = read_market_reference("spot")
+    ptax_retry_at = 0
     cycle = 0
     while True:
         try:
             cycle += 1
             spot = fetch_spot()
+            if spot:
+                reference = {"value": round(spot["bid"] * 1000, 1),
+                             "observedAt": spot["timestamp"], "source": spot.get("source")}
+                if reference != last_spot:
+                    last_spot = reference
+                    save_market_reference("spot", last_spot)
             if cycle % 4 == 1 or mesa is None:
                 fetched = fetch_mesa_futuro()
                 if fetched:
@@ -1619,6 +1675,7 @@ def price_loop():
                     "spotTimestamp": spot["timestamp"] if spot else None,
                     "spotFonte": spot.get("source") if spot else None,
                     "spotAgeSeconds": spot.get("quoteAgeSeconds") if spot else None,
+                    "lastSpot": last_spot or None,
                     "basis": basis_usado,
                     "estimadoWdo": estimado,
                     "confiavel": confiavel,
@@ -1638,6 +1695,9 @@ def price_loop():
             evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
             update_touch_outcomes(estimado if confiavel else None)
             maybe_preopen(params, levels, bias_now, agenda_now)
+            if time.monotonic() >= ptax_retry_at:
+                ptax_retry_at = time.monotonic() + 900
+                ensure_previous_ptax(datetime.now(BRT))
         except Exception as e:
             print(f"[price] {e}", flush=True)
         time.sleep(15)
@@ -1925,6 +1985,53 @@ def compute_extremos(params):
     }
 
 
+def display_market_references(params, chart, price, vtc):
+    params = params or {}
+    items = {item["key"]: item for item in params.get("items") or []}
+    ref_date = params.get("diaReferencia")
+    dol = items.get("DOLAnterior") or {}
+    mesa = price.get("mesa") or {}
+    spot = items.get("USDComercial") or {}
+    references = {}
+    if dol.get("value") is not None and dol.get("source") and ref_date:
+        references["dol"] = {"value": dol["value"], "observedAt": ref_date,
+                             "source": dol["source"], "mesa": mesa}
+    if price.get("lastSpot"):
+        references["lastSpot"] = price["lastSpot"]
+    if spot.get("value") is not None and spot.get("source") and ref_date:
+        references["commercialUsd"] = {"value": spot["value"], "observedAt": ref_date,
+                                       "source": spot["source"]}
+    ptax = read_market_reference("ptax")
+    if not ptax:
+        legacy = {}
+        try:
+            legacy = json.loads(VTC_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        if isinstance(legacy, dict) and legacy.get("fonteVtc") == "local" and legacy.get("ptax") is not None and legacy.get("ptaxHora"):
+            ptax = {"value": legacy["ptax"], "observedAt": legacy["ptaxHora"],
+                    "source": "BCB · PTAX abertura"}
+    if (vtc or {}).get("ptaxHora") and vtc.get("ptax") is not None:
+        current = {"value": vtc["ptax"], "observedAt": vtc["ptaxHora"], "source": "BCB · PTAX abertura"}
+        if current["observedAt"] >= ptax.get("observedAt", ""):
+            ptax = current
+    if ptax:
+        references["ptax"] = ptax
+    try:
+        reference_day = datetime.strptime(ref_date, "%d/%m/%Y").date()
+    except (ValueError, TypeError):
+        return references
+    candle = next((row for row in reversed(chart.get("candles") or [])
+                   if row.get("date") == reference_day.isoformat()
+                   and row.get("symbol") == _simbolo_wdo_vigente(reference_day)), None)
+    if candle:
+        references["extremos"] = compute_extremos({"extremos": {
+            "maximaAnterior": candle.get("high"), "minimaAnterior": candle.get("low"),
+            "referencia": ref_date, "contrato": candle.get("symbol"), "fonte": candle.get("source"),
+        }})
+    return references
+
+
 def fetch_ptax_abertura(dia):
     """Primeiro boletim PTAX do dia (abertura, ~10h) via BCB Olinda."""
     try:
@@ -1945,6 +2052,19 @@ def fetch_ptax_abertura(dia):
     except Exception as e:
         print(f"[ptax-abertura] {e}", flush=True)
     return None
+
+
+def ensure_previous_ptax(now):
+    previous_day = ultimo_dia_util(now.date())
+    saved = read_market_reference("ptax")
+    if str(saved.get("observedAt") or "")[:10] >= previous_day.isoformat():
+        return
+    result = fetch_ptax_abertura(previous_day)
+    if result and result.get("hora"):
+        save_market_reference("ptax", {
+            "value": result["ptax"], "observedAt": result["hora"],
+            "source": "BCB · PTAX abertura",
+        })
 
 
 _PTAX_PARTIALS_CACHE = {"date": None, "fetched": 0.0, "items": []}
@@ -2059,6 +2179,9 @@ def update_vtc(price_estimated):
         return {"status": "aguardando-ptax"}
 
     ptax = float(ptax_info["ptax"])
+    reference = {"value": ptax, "observedAt": ptax_info["hora"], "source": "BCB · PTAX abertura"}
+    if reference != read_market_reference("ptax"):
+        save_market_reference("ptax", reference)
     frp0_estimado = (
         round(float(price_estimated) - ptax, 1)
         if price_estimated is not None else None
@@ -3268,9 +3391,26 @@ def log_score(bias, collector_at=None):
 
 
 def collector_loop():
+    saved = {}
+    for ticker, row in read_market_reference("quotes").items():
+        try:
+            saved[ticker] = {**row, "ts": datetime.fromisoformat(row["ts"]).astimezone(UTC)}
+        except (TypeError, ValueError, KeyError):
+            continue
     while True:
         try:
-            quotes = fetch_quotes()
+            fetched = fetch_quotes()
+            quotes = merge_market_quotes(saved, fetched)
+            records = {
+                ticker: {key: row.get(key) for key in ("price", "prev", "hour_ago")}
+                | {"ts": row["ts"]}
+                for ticker, row in quotes.items()
+            }
+            if records != saved:
+                saved = records
+                save_market_reference("quotes", {
+                    ticker: {**row, "ts": row["ts"].isoformat()} for ticker, row in records.items()
+                })
             if quotes:
                 now_brt = datetime.now(BRT)
                 bias = compute_bias(quotes, now_brt, BCB_FLAG["active"])
@@ -3278,7 +3418,7 @@ def collector_loop():
                 with LOCK:
                     STATE["bias"] = bias
                     STATE["updatedAt"] = now_brt.strftime("%d/%m/%Y %H:%M:%S BRT")
-                    STATE["quotesError"] = None
+                    STATE["quotesError"] = None if fetched else "sem cotações novas"
             else:
                 with LOCK:
                     STATE["quotesError"] = "sem cotações no momento"
@@ -3424,7 +3564,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
-        elif path in ("/manifest.json", "/icon.svg", "/favicon.ico", "/lightweight-charts.js", "/charral-central-operacoes.js", "/TRADINGVIEW-NOTICE.txt"):
+        elif path in ("/manifest.json", "/icon.svg", "/favicon.ico", "/lightweight-charts.js", "/charral-central-operacoes.js", "/charral-reference-skin.css", "/TRADINGVIEW-NOTICE.txt"):
             name = "icon.svg" if path == "/favicon.ico" else path.lstrip("/")
             file_path = STATIC_DIR / name
             if file_path.exists():
@@ -3434,6 +3574,7 @@ class Handler(BaseHTTPRequestHandler):
                     "Content-Type",
                     "application/manifest+json" if name.endswith(".json")
                     else "application/javascript" if name.endswith(".js")
+                    else "text/css; charset=utf-8" if name.endswith(".css")
                     else "text/plain; charset=utf-8" if name.endswith(".txt")
                     else "image/svg+xml",
                 )
@@ -3528,12 +3669,14 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot = dict(STATE)
                 snapshot["bcbFlag"] = dict(BCB_FLAG)
             now = datetime.now(BRT)
-            snapshot["chart"] = snapshot.get("wdoDaily") or {
+            snapshot["chart"] = dict(snapshot.get("wdoDaily") or {
                 "session": None, "expectedSession": None, "marketOpen": False,
                 "status": "empty", "source": "brapi WDO · fim do dia",
                 "symbol": _simbolo_wdo_vigente(datetime.now(BRT).date()),
                 "candles": [], "reference": None,
-            }
+            })
+            chart_open = wdo_session(now)[1]
+            snapshot["chart"]["marketOpen"] = chart_open
             candles = snapshot["chart"].get("candles") or []
             last_close = candles[-1].get("close") if candles else None
             if last_close is not None:
@@ -3541,13 +3684,15 @@ class Handler(BaseHTTPRequestHandler):
                 # Fora do pregão, o último fechamento é a referência operacional
                 # visível; continua separado da cotação spot e não vira sinal ao vivo.
                 price_snapshot["displayWdo"] = last_close
-                price_snapshot["displayWdoSource"] = "último fechamento WDO"
+                price_snapshot["displayWdoSource"] = candles[-1].get("source") or "último fechamento WDO"
                 price_snapshot["displayWdoAt"] = candles[-1].get("date")
                 snapshot["price"] = price_snapshot
             snapshot["outlook"] = wdo_daily_outlook(snapshot["chart"], now)
             chart = snapshot["chart"] or {}
-            chart_open = bool(chart.get("marketOpen"))
             chart_candle = chart.get("lastCandleAt")
+            snapshot["marketReferences"] = display_market_references(
+                snapshot.get("params"), chart, snapshot.get("price") or {}, snapshot.get("vtc")
+            )
             snapshot["market"] = {
                 "status": "open" if chart_open else "closed",
                 "label": "MERCADO ABERTO" if chart_open else "MERCADO FECHADO",
