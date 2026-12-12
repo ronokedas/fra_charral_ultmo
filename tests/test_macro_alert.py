@@ -148,4 +148,4 @@ def test_macro_snapshot_logger_persists_signal_vector_and_price_quality(tmp_path
     assert macro_count == 1
     assert row[:4] == ("11/12/2026 10:00:00 BRT", 82, 78, 0)
     assert json.loads(row[4])[0]["name"] == "EUR/BRL"
-    assert row[5:] == (0, 5751.2, 1, 1)
+    assert row[5:] == (0, 5751.2, 1, 2)

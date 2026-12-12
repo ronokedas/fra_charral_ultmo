@@ -4,7 +4,7 @@
 Charral — Central de Operações (novo sistema)
 Página única: card de viés por confluências intermercado + parâmetros
 diários do indicador (lógica do busca_parametros.py v4) + agenda Tier A
-com alerta 15 minutos antes. Sem gráfico de velas.
+com alerta 15 minutos antes e gráfico de câmbio intradiário.
 
 Score: -100 (vendido em dólar) .. +100 (comprado em dólar).
 Pesos e limiares são hipótese inicial a calibrar com o log em SQLite.
@@ -12,6 +12,7 @@ Pesos e limiares são hipótese inicial a calibrar com o log em SQLite.
 import json
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -116,12 +117,14 @@ def _series_stats(series):
             prev = float(val)
             break
     if prev is None:
-        prev = float(s.iloc[0])
+        return None
     hour_ago = None
     target = last_ts - timedelta(minutes=60)
     for ts, val in zip(reversed(s.index), reversed(s.values)):
-        if ts <= target:
+        if target - timedelta(minutes=5) <= ts <= target:
             hour_ago = float(val)
+            break
+        if ts < target:
             break
     return {
         "price": last,
@@ -229,10 +232,13 @@ def compute_bias(quotes, now_brt, bcb_flag):
     total_weight = 0.0
     weighted = 0.0
     fresh_weight = 0.0
+    expected_weight = 0.0
     group_scores = {}
-    now_utc = datetime.now(UTC)
+    now_utc = now_brt.astimezone(UTC)
     for group, name, ticker, weight, direction, vol, kind in SIGNALS:
         q = quotes.get(ticker)
+        session_weight = weight * session_multiplier(ticker, now_brt)
+        expected_weight += session_weight
         row = {
             "group": group, "name": name, "ticker": ticker,
             "weight": weight, "direction": direction, "kind": kind,
@@ -263,14 +269,12 @@ def compute_bias(quotes, now_brt, bcb_flag):
             ts = q["ts"]
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
-            age = max(0.0, (now_utc - ts.astimezone(UTC)).total_seconds() / 60)
-            mult = session_multiplier(ticker, now_brt)
-            if age > 180:
-                mult = 0.0  # dado velho (>3h) fora do score
-            combined = 0.6 * change + 0.4 * change60
+            age = (now_utc - ts.astimezone(UTC)).total_seconds() / 60
+            fresh = 0 <= age <= 30
+            combined = 0.6 * change + 0.4 * change60 if q["hour_ago"] else change
             z = combined / vol if vol else 0.0
             s = math.tanh(z / 1.2)
-            eff_weight = weight * mult
+            eff_weight = session_weight if fresh else 0.0
             contribution = eff_weight * direction * s
             row.update({
                 "price": round(q["price"], 4),
@@ -278,31 +282,30 @@ def compute_bias(quotes, now_brt, bcb_flag):
                 "change60": round(change60, 2),
                 "contribution": round(contribution, 2),
                 "ageMin": round(age),
-                "stale": age > 180,
+                "stale": not fresh,
                 "active": eff_weight > 0,
                 "effWeight": eff_weight,
             })
             if eff_weight > 0:
                 total_weight += eff_weight
                 weighted += contribution
-                if age <= 180:
+                if age <= 15:
                     fresh_weight += eff_weight
                 g = group_scores.setdefault(group, [0.0, 0.0])
                 g[0] += contribution
                 g[1] += eff_weight
         rows.append(row)
 
-    score = round(weighted / total_weight * 100) if total_weight else 0
+    score = round(weighted / expected_weight * 100) if expected_weight else 0
     score = max(-100, min(100, score))
+    direction = (score > 0) - (score < 0)
     # concordância: peso alinhado com o sinal do score
     aligned = sum(
         r["effWeight"] for r in rows
-        if r["active"] and score != 0
-        and (r["contribution"] > 0) == (score > 0)
-        and abs(r["contribution"]) > 0.05
+        if r["active"] and r["contribution"] * direction > 0.05
     )
     concordance = round(aligned / total_weight * 100) if total_weight else 0
-    fresh_pct = round(fresh_weight / total_weight * 100) if total_weight else 0
+    fresh_pct = round(fresh_weight / expected_weight * 100) if expected_weight else 0
 
     if score >= 55:
         label, level = "VIÉS COMPRADO FORTE", 2
@@ -327,18 +330,16 @@ def compute_bias(quotes, now_brt, bcb_flag):
 
     active_rows = [r for r in rows if r["active"]]
     favor = sorted(
-        [r for r in active_rows if (r["contribution"] > 0) == (score > 0)
-         and abs(r["contribution"]) > 0.3],
+        [r for r in active_rows if r["contribution"] * direction > 0.3],
         key=lambda r: -abs(r["contribution"]),
     )[:3]
     against = sorted(
-        [r for r in active_rows if (r["contribution"] > 0) != (score > 0)
-         and abs(r["contribution"]) > 0.3],
+        [r for r in active_rows if r["contribution"] * direction < -0.3],
         key=lambda r: -abs(r["contribution"]),
     )[:2]
 
     def reason(r):
-        if r["kind"] == "bp":
+        if r["kind"] in ("bp", "futbp"):
             return f"{r['name']} {r['change']:+.0f} bp"
         return f"{r['name']} {r['change']:+.2f}%"
 
@@ -391,7 +392,7 @@ def compute_bias(quotes, now_brt, bcb_flag):
             explain = "Peso mexicano e/ou real ganham for\u00e7a relativa frente ao euro/d\u00f3lar: press\u00e3o vendedora no d\u00f3lar brasileiro."
         else:
             explain = "As moedas emergentes n\u00e3o mostram perda/ganho relativo suficientemente alinhado. N\u00e3o decidir apenas pelo DXY."
-        pair = {"europeChange": round(euro_change, 2), "mxnChange": round(mxn_change, 2),
+        pair = {"europeChange": euro_change, "mxnChange": mxn_change,
                 "eurMxnChange": round(eur_mxn_change, 2) if eur_mxn_change is not None else None,
                 "eurBrlChange": round(eur_brl_change, 2) if eur_brl_change is not None else None,
                 "score": pair_score, "state": state, "label": pair_label, "explain": explain,
@@ -404,25 +405,6 @@ def compute_bias(quotes, now_brt, bcb_flag):
                 "score": None, "state": "aguardando", "label": "AGUARDANDO C\u00c2MBIO EURO/EMERGENTES",
                 "explain": "Aguardando ao menos duas s\u00e9ries cambiais frescas, incluindo uma moeda emergente. Bolsas europeias antigas n\u00e3o substituem o EUR.",
                 "europeActive": bool(euro_row and euro_row["active"]), "activeSignals": len(pair_components)}
-
-    if pair and pair.get("score") is not None:
-        base_score = score
-        score = max(-100, min(100, round(base_score * 0.60 + pair["score"] * 0.40)))
-        # A valid relative-FX confluence is part of the score's agreement, not a silent side card.
-        if score and pair["score"] and (score > 0) == (pair["score"] > 0):
-            concordance = max(concordance, 60)
-        if score >= 55: label, level = "VI\u00c9S COMPRADO FORTE", 2
-        elif score >= 25: label, level = "VI\u00c9S COMPRADO FRACO", 1
-        elif score <= -55: label, level = "VI\u00c9S VENDIDO FORTE", -2
-        elif score <= -25: label, level = "VI\u00c9S VENDIDO FRACO", -1
-        else: label, level = "NEUTRO / MISTO", 0
-        mixed = bool(level != 0 and concordance < 60)
-        if mixed:
-            level = 1 if level == 2 else (-1 if level == -2 else 0)
-            label = {1: "VI\u00c9S COMPRADO FRACO - MISTO", -1: "VI\u00c9S VENDIDO FRACO - MISTO", 0: "NEUTRO / MISTO"}[level]
-        active_rows = [r for r in rows if r["active"]]
-        favor = sorted([r for r in active_rows if (r["contribution"] > 0) == (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:3]
-        against = sorted([r for r in active_rows if (r["contribution"] > 0) != (score > 0) and abs(r["contribution"]) > 0.3], key=lambda r: -abs(r["contribution"]))[:2]
 
     macro_alert = evaluate_macro_alert(
         rows, score, concordance, fresh_pct, pair, bcb_flag, now_brt
@@ -655,6 +637,188 @@ def buscar_taxa_di():
 _LETRAS_VENCIMENTO = "FGHJKMNQUVXZ"  # jan..dez (padrão B3)
 
 
+_WDO_DAILY_CACHE = {"loadedAt": 0.0, "attemptedAt": 0.0, "requestedDay": None, "session": None, "candles": []}
+_BINANCE_BRZ_CACHE = {"loadedAt": 0.0, "candles": []}
+_INVESTING_CACHE = {}
+
+
+def fetch_investing_daily(root, reference_day=None):
+    """Daily OHLC from Investing's public historical page through its text proxy.
+
+    The proxy is used because Investing blocks direct server requests with a
+    challenge. We parse only the public table and require complete OHLC rows.
+    """
+    urls = {
+        "WDO": "https://r.jina.ai/http://br.investing.com/currencies/usd-brl-mini-futures-historical-data",
+        "DOL": "https://r.jina.ai/https://br.investing.com/currencies/usd-brl-bmf-futures-historical-data",
+    }
+    key = f"{root}:{reference_day or ''}"
+    cached = _INVESTING_CACHE.get(key)
+    if cached and time.time() - cached["loadedAt"] < 900:
+        return list(cached["candles"])
+    response = requests.get(urls[root], timeout=30, headers={"User-Agent": "CHARRAL/2.0"})
+    response.raise_for_status()
+    rows = []
+    for line in response.text.splitlines():
+        fields = [field.strip() for field in line.strip().strip("|").split("|")]
+        if len(fields) < 7 or not re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", fields[0]):
+            continue
+        try:
+            day = datetime.strptime(fields[0], "%d.%m.%Y").date()
+            values = fields[1:6]
+        except ValueError:
+            continue
+        if reference_day and day > reference_day:
+            continue
+        parse_price = lambda value: float(value.replace('.', '').replace(',', '.'))
+        try:
+            # Investing displays B3 prices as points (e.g. 5.775,50), already
+            # matching the application's point convention.
+            close, opened, high, low = [parse_price(value) for value in values[:4]]
+            volume_text = values[4].replace(',', '.').upper()
+            multiplier = 1_000_000 if volume_text.endswith('M') else 1_000 if volume_text.endswith('K') else 1
+            volume = int(float(re.sub(r'[^0-9.]', '', volume_text) or 0) * multiplier)
+            if not 3000 < low <= min(opened, close) <= max(opened, close) <= high < 9000:
+                continue
+            rows.append({"time": int(datetime.combine(day, dtime(12), BRT).timestamp()),
+                         "date": day.isoformat(), "open": opened, "high": high,
+                         "low": low, "close": close, "volume": volume,
+                         "source": f"Investing.com {root} · OHLC diário via página pública",
+                         "symbol": _simbolo_wdo_vigente(day) if root == "WDO" else _simbolo_dol_vigente(day)})
+        except (ValueError, TypeError):
+            continue
+    rows.sort(key=lambda item: item["date"])
+    if not rows:
+        raise ValueError(f"Investing {root} não retornou tabela OHLC completa")
+    _INVESTING_CACHE[key] = {"loadedAt": time.time(), "candles": rows}
+    return rows
+
+
+def fetch_brapi_wdo_daily(reference_day):
+    symbol = _simbolo_wdo_vigente(reference_day)
+    payload = None
+    if BRAPI._get_api_key():
+        payload = BRAPI._get("futures/historical", {
+            "symbol": symbol,
+            "startDate": (reference_day - timedelta(days=45)).isoformat(),
+            "endDate": reference_day.isoformat(),
+            "sortOrder": "asc",
+        }, ttl_seconds=3600)
+    if not payload:
+        response = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={
+                "symbol": symbol,
+                "startDate": (reference_day - timedelta(days=45)).isoformat(),
+                "endDate": reference_day.isoformat(),
+                "sortOrder": "asc",
+            }, timeout=15, headers=HEADERS,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    history = ((payload or {}).get("future") or {}).get("history") or []
+    candles = []
+    for record in history:
+        try:
+            day = datetime.fromtimestamp(int(record["date"]), UTC).date()
+            high, low = float(record["high"]), float(record["low"])
+            close = float(record["close"])
+            # Um candle exige abertura real; não inventar abertura com o fechamento.
+            if record.get("open") is None:
+                continue
+            opened = float(record["open"])
+            if (not 3000 < low <= min(opened, close) <= max(opened, close) <= high < 9000):
+                continue
+            candles.append({
+                "time": int(datetime.combine(day, dtime(12), BRT).timestamp()),
+                "date": day.isoformat(), "open": opened, "high": high,
+                "low": low, "close": close,
+                "volume": int(record.get("volume") or 0),
+                "trades": int(record.get("trades") or 0),
+                "source": "brapi WDO",
+                "symbol": symbol,
+            })
+        except (TypeError, ValueError, KeyError, OverflowError):
+            continue
+    return candles
+
+
+def fetch_binance_usdbrl():
+    response = requests.get(
+        "https://fapi.binance.com/fapi/v1/klines",
+        params={"symbol": "USDBRLUSDT", "interval": "1d", "limit": 100},
+        timeout=12, headers=HEADERS,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, list):
+        raise ValueError("resposta de candles Binance inválida")
+    candles = []
+    for row in payload:
+        try:
+            epoch = int(row[0]) // 1000
+            opened, high, low, close = (float(value) for value in row[1:5])
+            if (not 3 < low <= min(opened, close) <= max(opened, close) <= high < 9):
+                continue
+            candles.append({
+                "time": epoch, "open": opened, "high": high, "low": low,
+                "close": close, "source": "Binance USDBRLUSDT · perpétuo",
+                "symbol": "USDBRLUSDT",
+            })
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+    if not candles:
+        raise ValueError("Binance não retornou velas USD/BRL válidas")
+    return candles
+
+
+def fetch_wdo_chart():
+    now = datetime.now(BRT)
+    session_day = now.date()
+    closed_day = now.date()
+    if not dia_util_b3(closed_day) or now.time() < dtime(20):
+        closed_day = ultimo_dia_util(closed_day)
+    cache = dict(_WDO_DAILY_CACHE)
+    retry_after = 1800 if now.time() >= dtime(20) else 4 * 3600
+    due = (cache["requestedDay"] != closed_day.isoformat()
+           or time.time() - cache["attemptedAt"] >= retry_after)
+    if due:
+        cache.update(attemptedAt=time.time(), requestedDay=closed_day.isoformat())
+        _WDO_DAILY_CACHE.update(attemptedAt=cache["attemptedAt"], requestedDay=cache["requestedDay"])
+        try:
+            candles = fetch_investing_daily("WDO", closed_day)
+            if not candles:
+                candles = fetch_brapi_wdo_daily(closed_day)
+            # Exibe todo o histórico disponível, mas não o rotula como atual
+            # quando a publicação EOD da Brapi ainda está atrasada.
+            if candles:
+                cache.update(loadedAt=time.time(), session=candles[-1].get("date"), candles=candles)
+                _WDO_DAILY_CACHE.update(cache)
+        except Exception as exc:
+            print(f"[chart] Investing/brapi WDO: {type(exc).__name__}", flush=True)
+    wdo = cache.get("candles") or []
+    if not wdo and _WDO_DAILY_CACHE.get("candles"):
+        wdo = _WDO_DAILY_CACHE["candles"]
+    try:
+        if time.time() - _BINANCE_BRZ_CACHE["loadedAt"] >= 900:
+            _BINANCE_BRZ_CACHE.update(loadedAt=time.time(), candles=fetch_binance_usdbrl())
+    except Exception as exc:
+        print(f"[chart] Binance USD/BRL: {type(exc).__name__}", flush=True)
+    reference = _BINANCE_BRZ_CACHE.get("candles") or []
+    session = cache.get("session")
+    status = "closed" if session == closed_day.isoformat() and wdo else "delayed" if wdo else "empty"
+    return {
+        "session": session, "expectedSession": closed_day.isoformat(),
+        "marketOpen": False, "status": status, "source": "brapi WDO · fim do dia",
+        "symbol": wdo[-1]["symbol"] if wdo else _simbolo_wdo_vigente(closed_day),
+        "candles": wdo,
+        "reference": {
+            "source": "Binance USDBRLUSDT · perpétuo com margem em USDT",
+            "symbol": "USDBRLUSDT", "candles": reference,
+        } if reference else None,
+    }
+
+
 def _simbolo_wdo_vigente(dia_referencia):
     """Contrato WDO mais negociado: vencimento do mês seguinte."""
     ano, mes = dia_referencia.year, dia_referencia.month + 1
@@ -682,6 +846,22 @@ def buscar_dolar_futuro(dia_referencia):
         }
         print(f"[dol] {dados_brapi['close']:.1f} ({dados_brapi['source']})", flush=True)
         return dados_brapi["close"], dados_brapi["source"], contrato
+
+    try:
+        investing = fetch_investing_daily("DOL", dia_referencia)
+        row = next((item for item in investing if item["date"] == dia_referencia.isoformat()), None)
+        if row:
+            fonte = row["source"] + f" · {dia_referencia:%d/%m/%Y}"
+            vencimento = date(dia_referencia.year + (1 if dia_referencia.month == 12 else 0),
+                              1 if dia_referencia.month == 12 else dia_referencia.month + 1, 1)
+            while not dia_util_b3(vencimento):
+                vencimento += timedelta(days=1)
+            contrato = {"symbol": row["symbol"], "expirationDate": vencimento.isoformat(),
+                        "lastTradeDate": dia_referencia.isoformat()}
+            print(f"[dol] {row['close']:.1f} ({fonte})", flush=True)
+            return row["close"], fonte, contrato
+    except Exception as exc:
+        print(f"[dol] Investing indisponível: {type(exc).__name__}", flush=True)
 
     # Fallback estrito: Mesa só quando identifica DOL cheio e último negócio
     # no pregão de referência. A Mesa não informa vencimento confiável;
@@ -1075,6 +1255,7 @@ def atualizar_params_agendados():
     dol_source_valid = (
         (dol_source.startswith("Mesa do Dólar DOL") and "último negócio" in dol_source_lower)
         or (dol_source.startswith("brapi Pro DOL") and "close (last trade)" in dol_source_lower)
+        or dol_source.startswith("Investing.com DOL")
         or (dol_source_lower.startswith("noticias agricolas") and "b3" in dol_source_lower
             and "fechamento 10/12/2026" in dol_source_lower and "dolf27" in dol_source_lower)
     )
@@ -1326,20 +1507,24 @@ def fetch_mesa_futuro():
         return None
 
 
-_BASIS_LIVE = [None]
+_BASIS_LIVE = [None, None]
 
 
-def calibrar_basis(mesa, basis_congelado):
+def calibrar_basis(mesa):
     """Basis real do dia: futuro B3 (atrasado 15 min) menos o spot
-    daquele mesmo horário, tirado do histórico de preço estimado.
+    daquele mesmo horário, tirado do histórico de amostras de spot.
     Sem isso o preço estimado fica ~15 pts fora e gera toque falso."""
     try:
+        today = datetime.now(BRT).date()
+        key = (today, (mesa or {}).get("simbolo"))
+        if _BASIS_LIVE[0] != key:
+            _BASIS_LIVE[:] = [key, None]
         if not mesa or not mesa.get("preco") or not mesa.get("ultimoNegocioEm"):
-            return _BASIS_LIVE[0]
+            return _BASIS_LIVE[1]
         ts = datetime.fromisoformat(
             mesa["ultimoNegocioEm"].replace("Z", "+00:00")).timestamp()
-        if datetime.fromtimestamp(ts, BRT).date() != datetime.now(BRT).date():
-            return _BASIS_LIVE[0]
+        if datetime.fromtimestamp(ts, BRT).date() != today:
+            return _BASIS_LIVE[1]
         ini = datetime.fromtimestamp(ts - 300, UTC).isoformat()
         fim = datetime.fromtimestamp(ts + 300, UTC).isoformat()
         conn = sqlite3.connect(DATA_DIR / "sischarral.db")
@@ -1355,14 +1540,14 @@ def calibrar_basis(mesa, basis_congelado):
             (ini, fim, ts)).fetchone()
         conn.close()
         if not row:
-            return _BASIS_LIVE[0]
+            return _BASIS_LIVE[1]
         spot_entao = row[0]
         basis = mesa["preco"] - spot_entao
         if 0 <= basis <= 120:
-            _BASIS_LIVE[0] = round(basis, 1)
+            _BASIS_LIVE[1] = round(basis, 1)
     except Exception as e:
         print(f"[basis] {e}", flush=True)
-    return _BASIS_LIVE[0]
+    return _BASIS_LIVE[1]
 
 
 def price_loop():
@@ -1382,7 +1567,7 @@ def price_loop():
             estimado = None
             basis_usado = levels["basis"] if levels else None
             if spot and levels:
-                basis_live = calibrar_basis(mesa, levels["basis"])
+                basis_live = calibrar_basis(mesa)
                 if basis_live is not None:
                     basis_usado = basis_live
                 estimado = round(spot["bid"] * 1000 + basis_usado)
@@ -1393,6 +1578,7 @@ def price_loop():
             confiavel = bool(
                 estimado is not None and spot is not None and levels is not None
                 and mesa is not None and not mesa.get("stale", True)
+                and wdo_session(datetime.now(BRT))[1]
             )
             divergencia_mesa = None
             if confiavel and mesa and mesa.get("preco") and mesa.get("ultimoNegocioEm"):
@@ -1433,9 +1619,8 @@ def price_loop():
                 STATE["extremos"] = extremos
                 STATE["vtc"] = vtc
                 STATE["levelsAll"] = items
-            if estimado and levels and confiavel:
-                backfill_price_history(levels.get("basis") or 0)
-                log_price(estimado, round(spot["bid"] * 1000, 1) if spot else None)
+            if spot and wdo_session(datetime.now(BRT))[1]:
+                log_price(estimado if confiavel else None, round(spot["bid"] * 1000, 1))
             evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
             update_touch_outcomes(estimado if confiavel else None)
             maybe_preopen(params, levels, bias_now, agenda_now)
@@ -1448,10 +1633,9 @@ def price_loop():
 
 
 # ============================================================
-# HISTÓRICO DE PREÇO ESTIMADO (gráfico ao vivo, 1 ponto/min)
+# AMOSTRAS DE SPOT PARA CALIBRAR O BASIS
 # ============================================================
 _LAST_PRICE_LOG = [0.0]
-_BACKFILL_DAY = [None]
 
 
 def _ensure_price_log(conn):
@@ -1465,7 +1649,7 @@ def _ensure_price_log(conn):
 
 
 def log_price(price, spot_pts=None):
-    if not price or time.time() - _LAST_PRICE_LOG[0] < 14:
+    if spot_pts is None or time.time() - _LAST_PRICE_LOG[0] < 14:
         return
     _LAST_PRICE_LOG[0] = time.time()
     try:
@@ -1481,67 +1665,6 @@ def log_price(price, spot_pts=None):
         print(f"[price-log] {e}", flush=True)
 
 
-def backfill_price_history(basis):
-    """Preenche o dia com velas M1 do spot Yahoo + basis (OHLC por minuto)."""
-    try:
-        conn = _db()
-        _ensure_price_log(conn)
-        today = datetime.now(BRT).date()
-        if _BACKFILL_DAY[0] == today:
-            conn.close()
-            return
-        _BACKFILL_DAY[0] = today
-        rows = conn.execute(
-            "SELECT ts FROM price_log ORDER BY ts DESC LIMIT 400"
-        ).fetchall()
-        today_rows = [
-            r for r in rows
-            if datetime.fromisoformat(r[0]).astimezone(BRT).date() == today
-        ]
-        session_rows = [
-            r for r in rows
-            if 8 <= datetime.fromisoformat(r[0]).astimezone(BRT).hour < 18
-        ]
-        if len(session_rows) >= 960:
-            conn.close()
-            return
-        hist = yf.Ticker("BRL=X").history(period="5d", interval="1m")
-        if hist is None or hist.empty:
-            conn.close()
-            return
-        if len(hist) < 20:
-            conn.close()
-            return
-        # substitui os pontos esparsos pela série M1 da última sessão
-        conn.execute("DELETE FROM price_log")
-        for ts, row in hist.tail(3000).iterrows():
-            dt = ts.to_pydatetime()
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=BRT)
-            if not (8 <= dt.astimezone(BRT).hour < 18):
-                continue
-            ohlc = [
-                (0, float(row["Open"])),
-                (15, float(row["High"])),
-                (30, float(row["Low"])),
-                (45, float(row["Close"])),
-            ]
-            for offset, value in ohlc:
-                point_dt = dt + timedelta(seconds=offset)
-                conn.execute(
-                    "INSERT INTO price_log (ts, price, spot) VALUES (?, ?, ?)",
-                    (point_dt.astimezone(UTC).isoformat(),
-                     round(value * 1000 + basis, 1),
-                     round(value * 1000, 1)),
-                )
-        conn.commit()
-        conn.close()
-        print("[price-log] backfill M1 do dia concluído", flush=True)
-    except Exception as e:
-        print(f"[price-log] backfill: {e}", flush=True)
-
-
-
 def price_history():
     try:
         conn = _db()
@@ -1549,7 +1672,7 @@ def price_history():
             "CREATE TABLE IF NOT EXISTS price_log (ts TEXT, price REAL)"
         )
         rows = conn.execute(
-            "SELECT ts, price FROM price_log ORDER BY ts DESC LIMIT 6000"
+            "SELECT ts, price FROM price_log WHERE price IS NOT NULL ORDER BY ts DESC LIMIT 6000"
         ).fetchall()
         conn.close()
         points = []
@@ -1564,6 +1687,188 @@ def price_history():
         return points
     except Exception:
         return []
+
+
+# Velas do USD/BRL independentes dos parâmetros do futuro e do coletor de ticks.
+def wdo_hours(day):
+    opens = dtime(13) if day == easter(day.year) - timedelta(days=46) else dtime(9)
+    return datetime.combine(day, opens, BRT), datetime.combine(day, dtime(18, 30), BRT)
+
+
+def wdo_session(now):
+    opens, closes = wdo_hours(now.date())
+    if dia_util_b3(now.date()) and now >= opens:
+        return now.date(), now < closes
+    return ultimo_dia_util(now.date()), False
+
+
+def parse_spot_candles(rows, start, end):
+    candles = {}
+    for epoch, values in rows:
+        try:
+            if epoch % 60 or not start.timestamp() <= epoch < end.timestamp():
+                continue
+            opened, high, low, close = (round(float(value) * 1000, 2) for value in values)
+            if 3000 < low <= min(opened, close) <= max(opened, close) <= high < 9000:
+                candles[int(epoch)] = {
+                    "time": int(epoch), "open": opened, "high": high, "low": low, "close": close,
+                }
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return [candles[epoch] for epoch in sorted(candles)]
+
+
+def fetch_chart_session(day, now, cached):
+    start, closes = wdo_hours(day)
+    end = min(closes, now.replace(second=0, microsecond=0))
+    if start >= end:
+        return None
+
+    yahoo_source = "Yahoo BRL=X"
+    old = cached.get("candles", []) if cached.get("session") == day.isoformat() else []
+    try:
+        data = _yahoo_chart_data("BRL=X", start, end, "1m")
+        quote = (data.get("indicators", {}).get("quote") or [{}])[0]
+        timestamps = data.get("timestamp") or []
+        values = (quote.get(key) or [] for key in ("open", "high", "low", "close"))
+        yahoo = parse_spot_candles(zip(timestamps, zip(*values)), start, end)
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        print(f"[chart] Yahoo: {type(exc).__name__}", flush=True)
+        yahoo = []
+
+    def snapshot(source, candles):
+        return {"session": day.isoformat(), "sessionStart": int(start.timestamp()),
+                "source": source, "candles": candles}
+
+    expected_count = (end - start).total_seconds() / 60
+    if (yahoo and len(yahoo) >= expected_count * 0.9
+            and end.timestamp() - yahoo[-1]["time"] <= 5 * 60
+            and (not old or yahoo[-1]["time"] >= old[-1]["time"])):
+        return snapshot(yahoo_source, yahoo)
+
+    primary = "Biquote USDBRL"
+    primary_cache = old if cached.get("source") == primary else []
+    since = datetime.fromtimestamp(primary_cache[-1]["time"], BRT) if primary_cache else start
+    spot_rows = []
+    try:
+        while since < end:
+            until = min(since + timedelta(minutes=285), end)
+            for bar in _biquote_bars("USDBRL", "1m", since, until, limit=300):
+                if bar.get("isOpen") is not False or not bar.get("tickVolume", 0):
+                    continue
+                try:
+                    epoch = datetime.fromisoformat(bar["openTime"]).timestamp()
+                    spot_rows.append((epoch, [bar.get(k) for k in ("open", "high", "low", "close")]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+            since = until
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        print(f"[chart] Biquote: {type(exc).__name__}", flush=True)
+
+    collected = parse_spot_candles(spot_rows, start, end)
+    combined = {bar["time"]: bar for bar in primary_cache + collected}
+    candles = [combined[t] for t in sorted(combined)]
+    source = primary
+    if yahoo and (not candles or yahoo[-1]["time"] >= candles[-1]["time"]):
+        candles, source = yahoo, yahoo_source
+    if not candles or (old and old[-1]["time"] > candles[-1]["time"]):
+        return None
+    return snapshot(source, candles)
+
+
+def chart_loop():
+    while True:
+        delay = 60
+        try:
+            now = datetime.now(BRT)
+            day, market_open = wdo_session(now)
+            _, closes = wdo_hours(day)
+            with LOCK:
+                cached = STATE.get("chart") or {}
+            last = (cached.get("candles") or [{}])[-1].get("time", 0)
+            if market_open or last < closes.timestamp() - 60:
+                result = fetch_chart_session(day, now, cached)
+                if not result and not cached:
+                    result = fetch_chart_session(ultimo_dia_util(day), now, {})
+                if result:
+                    with LOCK:
+                        STATE["chart"] = result
+            if not market_open and not dtime(8, 55) <= now.time() <= dtime(18, 45):
+                delay = 300
+        except Exception as exc:
+            print(f"[chart] {type(exc).__name__}: {exc}", flush=True)
+        time.sleep(delay)
+
+
+def chart_status(chart, now):
+    day, market_open = wdo_session(now)
+    _, closes = wdo_hours(day)
+    result = {**(chart or {}), "expectedSession": day.isoformat(), "marketOpen": market_open}
+    candles = result.get("candles") or []
+    if not candles:
+        return {**result, "status": "empty", "lastCandleAt": None}
+    last = candles[-1]["time"]
+    age = min(now.timestamp(), closes.timestamp()) - last
+    current = result["session"] == day.isoformat() and 0 <= age <= 5 * 60
+    status = ("current" if market_open else "closed") if current else "delayed"
+    return {**result, "status": status, "lastCandleAt": last}
+
+
+def wdo_outlook(bias, chart, agenda, bcb_flag, quotes_error, updated_at, now):
+    if not chart["marketOpen"]:
+        return {"side": "wait", "reason": "Pregão B3 fechado."}
+    if bcb_flag or ((agenda or {}).get("alert") or {}).get("level") in {"ambar", "vermelho", "pos"}:
+        return {"side": "wait", "reason": "Leitura suspensa por evento de mercado."}
+    collected = datetime.strptime(updated_at, "%d/%m/%Y %H:%M:%S BRT").replace(tzinfo=BRT) if updated_at else None
+    if (not bias or quotes_error or not collected or now - collected > timedelta(minutes=2)
+            or bias["freshPct"] < 60):
+        return {"side": "wait", "reason": "Cobertura de cotações recentes insuficiente."}
+    score = bias["score"]
+    active_groups = {row["group"] for row in bias["signals"] if row["active"] and row["ageMin"] <= 15}
+    if abs(score) < 25 or bias["concordance"] < 60 or len(active_groups) < 3:
+        return {"side": "neutral", "reason": "Confluências insuficientes para apontar uma direção."}
+    if chart["status"] != "current":
+        return {"side": "wait", "reason": "Aguardando USD/BRL da sessão para confirmar o viés."}
+    last = chart["candles"][-1]
+    target = last["time"] - 30 * 60
+    baseline = next((bar for bar in reversed(chart["candles"]) if bar["time"] <= target), None)
+    if not baseline or target - baseline["time"] > 5 * 60:
+        return {"side": "wait", "reason": "Aguardando 30 minutos de USD/BRL da sessão."}
+    move = (last["close"] / baseline["close"] - 1) * 100
+    if move * (1 if score > 0 else -1) < 0.05:
+        return {"side": "neutral", "reason": "USD/BRL em 30 min ainda sem confirmação na mesma direção."}
+    change = f"{move:+.2f}".replace(".", ",")
+    return {"side": "buy" if score > 0 else "sell",
+            "reason": f"Viés indicativo. USD/BRL {change}% em 30 min."}
+
+
+def wdo_daily_outlook(chart, now):
+    """Viés de fechamento para o próximo pregão, usando somente OHLC diário WDO."""
+    candles = (chart or {}).get("candles") or []
+    expected = (chart or {}).get("expectedSession")
+    if len(candles) < 20 or not expected or candles[-1].get("date") != expected:
+        return {"side": "wait", "reason": "Aguardando o fechamento diário mais recente do WDO na brapi; sem ele não há viés confirmado."}
+    closes = [float(row["close"]) for row in candles if row.get("close") is not None]
+    if len(closes) < 20:
+        return {"side": "wait", "reason": "Histórico diário insuficiente para calcular a tendência do WDO."}
+    sma5 = sum(closes[-5:]) / 5
+    sma20 = sum(closes[-20:]) / 20
+    momentum5 = closes[-1] / closes[-6] - 1
+    latest = candles[-1]
+    day_change = closes[-1] / float(latest.get("open") or closes[-1]) - 1
+    if closes[-1] > sma5 > sma20 and momentum5 > 0 and day_change > 0:
+        side = "buy"
+    elif closes[-1] < sma5 < sma20 and momentum5 < 0 and day_change < 0:
+        side = "sell"
+    else:
+        side = "neutral"
+    label = {"buy": "alta", "sell": "baixa", "neutral": "mista"}[side]
+    return {
+        "side": side,
+        "reason": (f"Viés diário {label} para o próximo pregão, pelo WDO {latest.get('date')}: "
+                   f"fechamento {closes[-1]:.1f}, MM5 {sma5:.1f}, MM20 {sma20:.1f}, "
+                   f"variação de 5 pregões {momentum5 * 100:+.2f}%. É leitura de fechamento, não sinal intradiário."),
+    }
 
 
 # ============================================================
@@ -2594,7 +2899,7 @@ def fetch_calendar():
 _BACKTEST_CACHE = {}
 
 
-def _yahoo_chart(symbol, inicio, fim, intervalo):
+def _yahoo_chart_data(symbol, inicio, fim, intervalo):
     from urllib.parse import quote
     url = (
         f"https://query1.finance.yahoo.com/v8/finance/chart/"
@@ -2605,9 +2910,11 @@ def _yahoo_chart(symbol, inicio, fim, intervalo):
     r = requests.get(url, timeout=20, headers=HEADERS)
     r.raise_for_status()
     result = (r.json().get("chart") or {}).get("result") or []
-    if not result:
-        return []
-    dados = result[0]
+    return result[0] if result else {}
+
+
+def _yahoo_chart(symbol, inicio, fim, intervalo):
+    dados = _yahoo_chart_data(symbol, inicio, fim, intervalo)
     quote_dados = (dados.get("indicators") or {}).get("quote") or [{}]
     closes = quote_dados[0].get("close") or []
     return [
@@ -2850,6 +3157,8 @@ def agenda_state(events, verified, now_brt):
 # ============================================================
 STATE = {
     "bias": None,
+    "chart": None,
+    "wdoDaily": None,
     "params": None,
     "agenda": None,
     "levels": None,
@@ -2931,7 +3240,7 @@ def log_score(bias, collector_at=None):
                     price.get("spot"), price.get("spotTimestamp"),
                     price.get("spotAgeSeconds"), price.get("estimadoWdo"),
                     1 if mesa.get("stale") is True else 0,
-                    quotes_error, 1,
+                    quotes_error, 2,
                 ),
             )
         conn.commit()
@@ -2947,9 +3256,9 @@ def log_score(bias, collector_at=None):
 def collector_loop():
     while True:
         try:
-            now_brt = datetime.now(BRT)
             quotes = fetch_quotes()
             if quotes:
+                now_brt = datetime.now(BRT)
                 bias = compute_bias(quotes, now_brt, BCB_FLAG["active"])
                 log_score(bias, now_brt.strftime("%d/%m/%Y %H:%M:%S BRT"))
                 with LOCK:
@@ -2964,6 +3273,32 @@ def collector_loop():
             with LOCK:
                 STATE["quotesError"] = str(e)
         time.sleep(25)
+
+
+def wdo_daily_loop():
+    while True:
+        try:
+            snapshot = fetch_wdo_chart()
+            with LOCK:
+                STATE["wdoDaily"] = snapshot
+        except Exception as exc:
+            print(f"[chart] coleta diária WDO: {type(exc).__name__}: {exc}", flush=True)
+        now = datetime.now(BRT)
+        if not dia_util_b3(now.date()):
+            next_day = now.date() + timedelta(days=1)
+            while not dia_util_b3(next_day):
+                next_day += timedelta(days=1)
+            seconds = (datetime.combine(next_day, dtime(20), BRT) - now).total_seconds()
+        elif now.time() < dtime(20):
+            seconds = min(900, (datetime.combine(now.date(), dtime(20), BRT) - now).total_seconds())
+        elif now.time() < dtime(22):
+            seconds = 1800  # tenta 20h, 20h30, 21h e 21h30; depois espera
+        else:
+            next_day = now.date() + timedelta(days=1)
+            while not dia_util_b3(next_day):
+                next_day += timedelta(days=1)
+            seconds = (datetime.combine(next_day, dtime(20), BRT) - now).total_seconds()
+        time.sleep(max(60, seconds))
 
 
 # Intervalo do loop de parâmetros. Depois das 08:55 BRT, enquanto o
@@ -3075,8 +3410,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             else:
                 self._json({"error": "index.html ausente"}, 500)
-        elif path in ("/manifest.json", "/icon.svg", "/lightweight-charts.js", "/charral-central-operacoes.js", "/TRADINGVIEW-NOTICE.txt"):
-            name = path.lstrip("/")
+        elif path in ("/manifest.json", "/icon.svg", "/favicon.ico", "/lightweight-charts.js", "/charral-central-operacoes.js", "/TRADINGVIEW-NOTICE.txt"):
+            name = "icon.svg" if path == "/favicon.ico" else path.lstrip("/")
             file_path = STATIC_DIR / name
             if file_path.exists():
                 body = file_path.read_bytes()
@@ -3177,14 +3512,22 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             with LOCK:
                 snapshot = dict(STATE)
-            snapshot["bcbFlag"] = BCB_FLAG
+                snapshot["bcbFlag"] = dict(BCB_FLAG)
+            now = datetime.now(BRT)
+            snapshot["chart"] = snapshot.get("wdoDaily") or {
+                "session": None, "expectedSession": None, "marketOpen": False,
+                "status": "empty", "source": "brapi WDO · fim do dia",
+                "symbol": _simbolo_wdo_vigente(datetime.now(BRT).date()),
+                "candles": [], "reference": None,
+            }
+            snapshot["outlook"] = wdo_daily_outlook(snapshot["chart"], now)
             snapshot["config"] = {
                 "approachDistance": load_config().get("approachDistance", 5)
             }
             snapshot["touches"] = recent_touches()
             snapshot["scoreHistory"] = score_history()
             snapshot["priceHistory"] = price_history()
-            snapshot["nowBrt"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
+            snapshot["nowBrt"] = now.strftime("%d/%m/%Y %H:%M:%S BRT")
             self._json(snapshot)
         else:
             self._json({"error": "not found"}, 404)
@@ -3370,7 +3713,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    for target in (collector_loop, params_loop, calendar_loop, price_loop):
+    for target in (collector_loop, params_loop, calendar_loop, price_loop, wdo_daily_loop):
         threading.Thread(target=target, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"Charral rodando na porta {PORT}", flush=True)

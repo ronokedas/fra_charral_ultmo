@@ -170,7 +170,7 @@ main{margin-left:var(--side);padding:24px 26px 40px;max-width:1760px}
 [id]{scroll-margin-top:calc(var(--hdr) + 14px)}
 @media (max-width:1199px){
   .c3,.c4,.c5{grid-column:span 6}.c7,.c8{grid-column:span 12}
-  #biasCard{grid-column:span 12}#eventoCard{grid-column:span 6}#precoCard{grid-column:span 6}
+  #biasCard,#niveis,#vtc{grid-column:span 12}#eventoCard,#precoCard{grid-column:span 6}
 }
 @media (max-width:767px){.grid>*{grid-column:span 12 !important}#biasCard{overflow:hidden}}
 
@@ -295,6 +295,13 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 /* ═══════════════ GRÁFICO ═══════════════ */
 #grafico{padding-bottom:12px}
 .chart-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.chart-top .tfs{flex-wrap:wrap}
+.chart-source-note{overflow-wrap:anywhere}
+#outlookRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+#chartEmpty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:16px;color:var(--muted);pointer-events:none}
+#chartEmpty[hidden],#chartKeys[hidden]{display:none}
+.chart-tool:disabled{opacity:.55;cursor:default}
+.chart-tool[aria-pressed="true"]{color:var(--teal);border-color:var(--teal)}
 .tfs{display:flex;gap:4px;background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:3px}
 .tf{font-family:var(--fm);font-size:11px;padding:5px 10px;border-radius:7px;color:var(--muted);transition:.15s;min-height:24px}
 .tf:hover{color:var(--ink)}
@@ -633,8 +640,6 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 <main>
 <div class="grid" id="operacao">
   <!-- ══ ROW 1 · #operacao ══ -->
-  <!-- CARD: VIÉS INTERNACIONAL — BIND: score motor de confluências (backend), concordância, frescor, drivers.
-       BIND: score, grupos e impulso de noticia fornecidos pelo motor real do backend. -->
   <section class="card c5" id="biasCard" aria-label="Viés do dólar">
     <div class="glow"></div>
     <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência internacional — viés do dólar</div>
@@ -662,9 +667,10 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <div id="scoreVal" class="nt">—</div>
       <span class="pill a" id="biasLabel">AGUARDANDO MOTOR</span>
     </div>
+    <div id="outlookRow"><span class="pill a" id="outlookLabel">AGUARDAR</span><span class="sub" id="outlookReason">Aguardando dados do pregão.</span></div>
     <div class="bias-stats">
       <div class="bstat"><b class="mono" id="agreeVal">—</b><span>concordância</span></div>
-      <div class="bstat"><b class="mono" id="freshVal">—</b><span>peso fresco</span></div>
+      <div class="bstat"><b class="mono" id="freshVal">—</b><span>cobertura ≤ 15 min</span></div>
       <div class="bstat"><b class="mono" style="color:var(--red)">VENDIDO</b><span>−100</span></div>
       <div class="bstat"><b class="mono" style="color:var(--green)">COMPRADO</b><span>+100</span></div>
     </div>
@@ -687,22 +693,21 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     </div></div>
   </section>
 
-<!-- CARD: PRÓXIMO EVENTO — BIND: agenda econômica (mesma fonte de #agendaCard). -->
-    <!-- CARD: PAR EUROPA×MÉXICO — BIND: índice Europa (Stoxx) e USD/MXN; score do par = motor próprio. -->
-  <section class="card c4" id="par" aria-label="Confluência cambial Euro e moedas emergentes">
-    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência cambial — EUR × emergentes</div>
-    <div class="par-tiles">
-      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUR/USD</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
-      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">USD/MXN</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
+  <section class="card c4" id="precoCard" aria-label="Preço estimado WDO">
+    <div class="kick"><svg class="ic"><use href="#i-radio"/></svg>WDO estimado<span class="spacer"></span><span class="pill a">AGUARDANDO</span></div>
+    <div id="estPrice">—</div>
+    <div class="price-sub">
+      <span>spot <b id="spotVal">—</b></span>
+      <span>+ basis <b id="basisVal">—</b></span>
     </div>
-    <div class="par-meter"><span id="parMarker" style="left:66%"></span></div>
-    <div class="par-scale"><span>−100</span><span>0</span><span>+100</span></div>
-    <div class="par-score-line"><span id="parScore" class="nt">—</span><span class="sub"> /100</span><br><span class="pill a" id="parLabel" style="margin-top:6px">AGUARDANDO PAR</span></div>
-    <p class="note" id="parCrosses" style="margin-top:8px">EUR/MXN &mdash; &#183; EUR/BRL &mdash;</p><p class="note" id="parNote" style="margin-top:6px">Aguardando dados cambiais reais e frescos de euro, peso mexicano e real.</p>
+    <div class="price-sub">
+      <span><span id="dolRefSymbol">DOL B3</span> <b id="dolRefVal">—</b> <span style="color:var(--faint)">(15 min de atraso)</span></span>
+    </div>
+    <div class="price-sub"><span style="color:var(--faint)">fonte <b id="estUpdated" class="mono">aguardando feed</b> · horário informado pelo backend</span></div>
+    <div class="mini-ext" id="miniExt"></div>
   </section>
 
-
-<section class="card c3" id="eventoCard" aria-label="Próximo evento 3 estrelas">
+  <section class="card c3" id="eventoCard" aria-label="Próximo evento 3 estrelas">
     <div class="kick"><svg class="ic"><use href="#i-star"/></svg>Próximo evento 3★</div>
     <div id="evtCount" class="mono">—</div>
     <div class="sub" id="evtName" style="margin-top:4px">Aguardando agenda econômica Brasil/EUA.</div>
@@ -716,53 +721,28 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <a href="#agendaCard" class="btn btn-sm" style="margin-top:12px;width:100%">Agenda completa <svg class="ic" style="width:13px;height:13px"><use href="#i-chev"/></svg></a>
   </section>
 
-  <!-- ══ ROW 2 · GRÁFICO + NÍVEIS ══ -->
-  <!-- CARD: GRÁFICO — BIND: velas do preço estimado (spot+basis), níveis e VTC do backend.
-       Interações obrigatórias: arrastar=pan · roda=zoom ancorado · pinça=zoom · duplo clique=reset · hover=crosshair+OHLC. -->
-    <!-- CARD: PARÂMETROS DIÁRIOS — BIND: base coletada 20h dia útil anterior (fixa); DXY0855 vela 08:50–08:55 Yahoo 5m;
-       TaxaDI SGS 12; USDComercial BRL=X; DiasDI calendário B3. Botões ⧉ copiam o valor. -->
-  <section class="card c12" id="parametros" aria-label="Parâmetros diários do indicador">
-    <div class="kick"><svg class="ic"><use href="#i-lock"/></svg>Parâmetros diários do indicador<span class="spacer"></span><span class="pill b">FIXO · 20h / 08:55</span><span class="pill">F10 ±24 pts</span><button class="btn btn-pri btn-sm" id="btnCopyParams"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar parâmetros</button></div>
-    <p class="sub" id="paramsMeta" style="margin-bottom:12px">Aguardando datas e coleta confirmadas pelo backend.</p>
-    <div class="params" id="paramsGrid"><p class="note">Aguardando os cinco parâmetros com origem validada.</p></div>
-    <div class="anti" id="paramsChecks">Aguardando validações de origem do backend.</div>
-  </section>
-
-
-<section class="card c8" id="grafico" aria-label="Gráfico WDO estimado">
-    <div class="kick"><svg class="ic"><use href="#i-chart"/></svg>Gráfico de velas — WDO estimado</div>
+  <section class="card c8" id="grafico" aria-label="Gráfico intradiário">
+    <div class="kick"><svg class="ic"><use href="#i-chart"/></svg><span id="chartTitle">USD/BRL à vista</span><span class="spacer"></span><span class="pill a" id="chartStatus">AGUARDANDO</span></div>
+    <div class="chart-source-note" id="chartSourceNote" aria-live="polite">Aguardando velas de USD/BRL.</div>
     <div class="chart-top">
-      <div class="tfs" id="tfBtns" role="tablist">
-        <button class="tf active" data-tf="1">1m</button><button class="tf" data-tf="5">5m</button>
-        <button class="tf" data-tf="15">15m</button><button class="tf" data-tf="60">1h</button>
-        <button class="tf" data-tf="180">3h</button><button class="tf" data-tf="P">Pregão</button>
+      <div class="tfs" id="tfBtns" role="group" aria-label="Intervalo das velas">
+        <button type="button" class="tf active" data-tf="1d" aria-pressed="true">1D</button>
       </div>
-      <span id="chartLegend">—</span>
+      <div class="chart-tools" role="group" aria-label="Controles do gráfico">
+        <button class="chart-tool chart-fit" id="chartReference" type="button" hidden>Comparar USDBRLUSDT</button>
+        <button class="chart-tool" id="chartPrev" type="button" title="Dia anterior" aria-label="Dia anterior">←</button>
+        <button class="chart-tool chart-fit" id="chartFit" type="button" title="Voltar para a última sessão" aria-label="Última sessão">Último pregão</button>
+        <button class="chart-tool" id="chartNext" type="button" title="Próximo dia" aria-label="Próximo dia">→</button>
+      </div>
     </div>
-    <div class="chart-tools" role="group" aria-label="Chart navigation controls">
-      <button class="chart-tool" id="chartZoomIn" type="button" title="Aumentar zoom" aria-label="Aumentar zoom">+</button>
-      <button class="chart-tool" id="chartZoomOut" type="button" title="Diminuir zoom" aria-label="Diminuir zoom">-</button>
-      <button class="chart-tool chart-fit" id="chartFit" type="button" title="Fit all history and price scale" aria-label="Fit chart">Ajustar</button>
+    <div class="chart-wrap">
+      <div id="chartContainer" role="img" aria-label="Gráfico interativo de velas intradiárias"></div>
+      <p id="chartEmpty">Sem velas disponíveis.</p>
     </div>
-    <div class="chart-wrap"><div id="chartContainer" role="img" aria-label="Interactive estimated WDO candlestick chart"></div></div>
-    <div class="chart-keys">
-      <span class="ck"><i style="background:var(--amber)"></i>MÁX</span>
-      <span class="ck"><i style="background:var(--blue)"></i>ABE</span>
-      <span class="ck"><i style="background:var(--violet)"></i>P.JUSTO</span>
-      <span class="ck"><i style="background:var(--teal)"></i>MIN DOL</span>
-      <span class="ck"><i style="background:#F59E0B"></i>WDO MAX D-1</span>
-      <span class="ck"><i style="background:#60A5FA"></i>WDO MIN D-1</span>
-      <span class="ck"><i style="background:var(--red)"></i>EXT SUP</span>
-      <span class="ck"><i style="background:var(--green)"></i>EXT INF</span>
-      <span class="ck"><i style="background:var(--magenta)"></i>VTC</span>
-      <span class="ck"><i style="background:rgba(34,211,238,.4)"></i>zona de confluência</span>
-    </div>
-    <div class="chart-source-note" id="chartSourceNote">Velas estimadas: Yahoo BRL=X + basis; não são negócios executados do WDO. MaxDol/MinDol/Preço Justo vêm do cálculo Frajola; WDO MAX/MIN D-1 vêm do contrato mini.</div>
-    <p class="chart-hint">Arraste para navegar · roda ou pinça para zoom · duplo clique para voltar · horário e OHLC da vela sob o cursor.</p>
+    <p id="chartLegend">—</p>
+    <p class="chart-hint">Velas diárias oficiais do Mini Dólar (WDO) · seta para percorrer o histórico.</p>
   </section>
 
-  <!-- CARD: NÍVEIS FRAJOLA — BIND: MaxDol/AberturaDol/PJusto-Dol/MinDol calculados na base 20h (fixos no pregão).
-       Toggles de alerta por nível + voz (TTS pt-BR). Último toque vindo do motor de alertas. -->
   <section class="card c4" id="niveis" aria-label="Níveis do indicador">
     <div class="kick"><svg class="ic"><use href="#i-target"/></svg>Níveis — CHARRAL Frajola<span class="spacer"></span><span class="pill b" title="Deslocamento fixo da fórmula Frajola: máxima e mínima em ±24 pontos">F10 ±24 pts</span></div>
     <div class="sw-row" style="padding:2px 0 8px"><span style="display:flex;align-items:center;gap:7px"><svg class="ic" style="width:14px;height:14px;color:var(--teal)"><use href="#i-vol"/></svg>Voz de toque</span><input type="checkbox" class="sw" id="voiceToggle" checked aria-label="Voz de toque"></div>
@@ -772,16 +752,24 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <p class="note" style="margin-top:8px">Níveis fixos do pregão — mesmas fórmulas do indicador e da planilha.</p>
   </section>
 
-  <!-- ══ ROW 3 · EXTREMOS + VTC/PTAX + PAR ══ -->
-  <!-- CARD: EXTREMOS D-1 — BIND: máx/mín WDO pregão anterior + extremos 7/11/14,5. Alerta sempre ativo. -->
+  <section class="card c4" id="par" aria-label="Confluência cambial Euro e moedas emergentes">
+    <div class="kick"><svg class="ic"><use href="#i-globe"/></svg>Confluência cambial — EUR × emergentes</div>
+    <div class="par-tiles">
+      <div class="par-tile"><div class="flag">🇪🇺</div><div class="nm">EUR/USD</div><div class="var dn" id="euVar">—</div><span class="pill r" id="euChip" style="margin-top:6px">AGUARDANDO</span></div>
+      <div class="par-tile"><div class="flag">🇲🇽</div><div class="nm">USD/MXN</div><div class="var up" id="mxVar">—</div><span class="pill g" id="mxChip" style="margin-top:6px">AGUARDANDO</span></div>
+    </div>
+    <div class="par-meter"><span id="parMarker" style="left:66%"></span></div>
+    <div class="par-scale"><span>−100</span><span>0</span><span>+100</span></div>
+    <div class="par-score-line"><span id="parScore" class="nt">—</span><span class="sub"> /100</span><br><span class="pill a" id="parLabel" style="margin-top:6px">AGUARDANDO PAR</span></div>
+    <p class="note" id="parCrosses" style="margin-top:8px">EUR/MXN &mdash; &#183; EUR/BRL &mdash;</p><p class="note" id="parNote" style="margin-top:6px">Aguardando dados cambiais reais e frescos de euro, peso mexicano e real.</p>
+  </section>
+
   <section class="card c4" id="extremos" aria-label="Extremos do dia anterior">
     <div class="kick"><svg class="ic"><use href="#i-ext"/></svg>Extremos D-1<span class="spacer"></span><span class="pill a">ALERTA SEMPRE ATIVO</span></div>
     <div class="sub" id="extremosSub" style="margin-bottom:8px">Aguardando máxima e mínima do pregão anterior.</div>
     <div id="extRows"><p class="note">Aguardando extremos do pregão anterior.</p></div>
   </section>
 
-  <!-- CARD: VTC + PTAX (unificados de propósito: VTC nasce da PTAX) — BIND: parciais PTAX BCB 10:15/11:15/12:15/13:15,
-       VTC = FRP0 ± stress × deltas (config). Alerta só com confluência. -->
   <section class="card c4" id="vtc" aria-label="VTC e PTAX">
     <div class="kick"><svg class="ic"><use href="#i-wave"/></svg>VTC — volatilidade pós-PTAX</div>
     <p class="sub" id="vtcStatus" style="margin-bottom:8px">Fecha hoje às <b class="mono" style="color:var(--ink)">10:15 BRT</b> com a primeira PTAX do BCB.</p>
@@ -793,27 +781,14 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     </div>
   </section>
 
-<!-- ══ ROW 4 · CONFLUÊNCIAS + PANORAMA + JUROS BR ══ -->
-  <!-- CARD: CONFLUÊNCIAS AGRUPADAS — BIND: sinais com peso/var/unidade/inversão/stale do motor.
-       Grupos: Emergentes · Commodities · Câmbio global · Juros EUA · Risco. Acordeão expansível. -->
-    <!-- CARD: PREÇO ESTIMADO — BIND: spot BRL=X ao vivo + basis (DOLAnterior−USDComercial); DOLF27 B3 (15min atraso).
-       Regra: exibição truncada (Math.trunc). Distâncias: ceil acima / floor abaixo. -->
-  <section class="card c4" id="precoCard" aria-label="Preço estimado WDO">
-    <div class="kick"><svg class="ic"><use href="#i-radio"/></svg>WDO estimado</div>
-    <div id="estPrice">—</div>
-    <div class="price-sub">
-      <span>spot <b id="spotVal">—</b></span>
-      <span>+ basis <b id="basisVal">—</b></span>
-    </div>
-    <div class="price-sub">
-      <span>DOLF27 B3 <b id="dolRefVal">—</b> <span style="color:var(--faint)">(15 min atraso)</span></span>
-    </div>
-    <div class="price-sub"><span style="color:var(--faint)">fonte <b id="estUpdated" class="mono">aguardando feed</b> · horário informado pelo backend</span></div>
-    <div class="mini-ext" id="miniExt"></div>
+  <section class="card c12" id="parametros" aria-label="Parâmetros diários do indicador">
+    <div class="kick"><svg class="ic"><use href="#i-lock"/></svg>Parâmetros diários do indicador<span class="spacer"></span><span class="pill b">FIXO · 20h / 08:55</span><span class="pill">F10 ±24 pts</span><button class="btn btn-pri btn-sm" id="btnCopyParams"><svg class="ic" style="width:14px;height:14px"><use href="#i-copy"/></svg>Copiar parâmetros</button></div>
+    <p class="sub" id="paramsMeta" style="margin-bottom:12px">Aguardando datas e coleta confirmadas pelo backend.</p>
+    <div class="params" id="paramsGrid"><p class="note">Aguardando os cinco parâmetros com origem validada.</p></div>
+    <div class="anti" id="paramsChecks">Aguardando validações de origem do backend.</div>
   </section>
 
-
-<section class="card c5" id="confluencias" aria-label="Confluências agrupadas">
+  <section class="card c5" id="confluencias" aria-label="Confluências agrupadas">
     <div class="kick"><svg class="ic"><use href="#i-layers"/></svg>Confluências agrupadas</div>
     <p class="sub" style="margin-bottom:10px">Toque no grupo para expandir os sinais — peso e contribuição de cada sinal no score.</p>
     <div id="groupsWrap"><p class="note">Aguardando sinais do motor de confluências.</p></div>
