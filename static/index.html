@@ -309,6 +309,18 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 #chartLegend{font-family:var(--fm);font-size:11px;color:var(--muted);margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .chart-wrap{position:relative;height:430px;border-radius:12px;overflow:hidden;background:var(--deep);border:1px solid var(--line)}
 @media (max-width:767px){.chart-wrap{height:310px}}
+/* Cockpit operacional para monitores Full HD: densidade alta sem rolagem dentro dos cards. */
+@media (min-width:1600px) and (min-height:850px){
+  main{max-width:1640px}
+  #operacao{gap:10px}
+  #operacao>.card{padding:14px}
+  #biasCard{min-height:430px}
+  #precoCard,#eventoCard{min-height:205px}
+  #grafico .chart-wrap{height:300px}
+  #niveis,#par,#extremos,#vtc,#panorama,#confluencias{min-height:250px}
+  #parametros{min-height:180px}
+  #operacao .note{margin-top:6px}
+}
 #chartContainer{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
 .chart-tools{display:flex;align-items:center;gap:5px;margin-left:auto}
 .chart-tool{height:28px;min-width:30px;padding:0 8px;border:1px solid var(--line2);border-radius:5px;background:var(--panel);color:var(--text);font:600 12px var(--fm);cursor:pointer}

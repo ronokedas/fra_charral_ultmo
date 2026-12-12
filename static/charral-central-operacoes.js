@@ -175,7 +175,9 @@ function renderBias(bias,agenda,marketState){
   $('#biasLabel').className='pill '+(bias.level>0?'g':bias.level<0?'r':'a');
   $('#gaugeNeedle').style.transform=`rotate(${clamp(score,-100,100)/100*90}deg)`;
   $('#agreeVal').textContent=finite(bias.concordance)?`${bias.concordance}%`:'—';
-  $('#freshVal').textContent=finite(bias.freshPct)?`${bias.freshPct}%`:'—';
+  $('#freshVal').textContent=finite(bias.confidence)?`${bias.confidence}%`:(finite(bias.freshPct)?`${bias.freshPct}%`:'—');
+  const freshLabel=$('#freshVal')?.parentElement?.querySelector('span');
+  if(freshLabel)freshLabel.textContent=finite(bias.confidence)?'confiança':'cobertura ≤ 15 min';
   $('#sideScore').textContent=sign+score;
   $('#sideScore').className='mono '+(score>0?'up':score<0?'dn':'nt');
   $('#driversFor').textContent=(bias.favor||[]).join(' · ')||'—';
@@ -350,8 +352,13 @@ function renderPrice(state){
   $('#spotVal').textContent=Number.isFinite(spot)?number(spot,1):'—';
   $('#basisVal').textContent=Number.isFinite(basis)?number(basis,1)+' pts':'—';
   $('#dolRefSymbol').textContent=(p.mesa?.simbolo||'DOL')+' B3';
-  $('#dolRefVal').textContent=!p.mesa?.stale&&Number.isFinite(parseFloat(p.mesa?.preco))?integer(p.mesa.preco):'—';
+  $('#dolRefVal').textContent=Number.isFinite(parseFloat(p.mesa?.preco))?integer(p.mesa.preco):'—';
   $('#estUpdated').textContent=p.spotTimestamp||p.atualizadoEm||state.updatedAt||'—';
+  const market=$('#precoCard .kick .pill');
+  if(market && state.market){
+    market.textContent=state.market.status==='open'?'AO VIVO':'ÚLTIMO FECHAMENTO';
+    market.className='pill '+(state.market.status==='open'?'g':'a');
+  }
   $('#sidePrice').textContent=Number.isFinite(price)?integer(price):'—';
   const status=$('#precoCard .pill');
   if(status){

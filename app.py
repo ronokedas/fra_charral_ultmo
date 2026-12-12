@@ -307,13 +307,18 @@ def compute_bias(quotes, now_brt, bcb_flag):
     concordance = round(aligned / total_weight * 100) if total_weight else 0
     fresh_pct = round(fresh_weight / expected_weight * 100) if expected_weight else 0
 
-    if score >= 55:
+    # Limiares conservadores: o score mede força direcional, não probabilidade.
+    # A confiança/cobertura abaixo impedem que poucos sinais produzam uma decisão.
+    score_confidence = round(min(100, max(0, 0.7 * concordance + 0.3 * fresh_pct)))
+    independent_groups = len([g for g in group_scores.values() if g[1] > 0])
+    decision_ready = score_confidence >= 70 and fresh_pct >= 75 and independent_groups >= 3
+    if score >= 60 and decision_ready:
         label, level = "VIÉS COMPRADO FORTE", 2
-    elif score >= 25:
+    elif score >= 35:
         label, level = "VIÉS COMPRADO FRACO", 1
-    elif score <= -55:
+    elif score <= -60 and decision_ready:
         label, level = "VIÉS VENDIDO FORTE", -2
-    elif score <= -25:
+    elif score <= -35:
         label, level = "VIÉS VENDIDO FRACO", -1
     else:
         label, level = "NEUTRO / MISTO", 0
@@ -415,6 +420,15 @@ def compute_bias(quotes, now_brt, bcb_flag):
         "level": level,
         "mixed": mixed,
         "concordance": concordance,
+        "confidence": score_confidence,
+        "coverage": fresh_pct,
+        "independentGroups": independent_groups,
+        "decisionReady": decision_ready,
+        "scorePolicy": {
+            "buy": 60, "sell": -60, "watchBuy": 35, "watchSell": -35,
+            "minConfidence": 70, "minCoverage": 75, "minGroups": 3,
+            "note": "Força direcional calibrada; não representa probabilidade.",
+        },
         "freshPct": fresh_pct,
         "favor": [reason(r) for r in favor],
         "against": [reason(r) for r in against],
@@ -3521,6 +3535,24 @@ class Handler(BaseHTTPRequestHandler):
                 "candles": [], "reference": None,
             }
             snapshot["outlook"] = wdo_daily_outlook(snapshot["chart"], now)
+            chart = snapshot["chart"] or {}
+            chart_open = bool(chart.get("marketOpen"))
+            chart_candle = chart.get("lastCandleAt")
+            snapshot["market"] = {
+                "status": "open" if chart_open else "closed",
+                "label": "MERCADO ABERTO" if chart_open else "MERCADO FECHADO",
+                "lastCandleAt": chart_candle,
+                "source": chart.get("source") or "—",
+                "displayPolicy": "Último fechamento exibido; dados antigos não entram no score.",
+            }
+            bias = snapshot.get("bias") or {}
+            snapshot["dataQuality"] = {
+                "score": bias.get("confidence", 0),
+                "coverage": bias.get("coverage", bias.get("freshPct", 0)),
+                "decisionReady": bool(bias.get("decisionReady")),
+                "staleCount": sum(1 for row in bias.get("signals", []) if row.get("stale")),
+                "activeCount": sum(1 for row in bias.get("signals", []) if row.get("active")),
+            }
             snapshot["config"] = {
                 "approachDistance": load_config().get("approachDistance", 5)
             }
