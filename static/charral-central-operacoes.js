@@ -272,22 +272,32 @@ function renderGroups(bias){
 }
 function renderPar(bias){
   const pair=bias?.pairEuropeMxn;if(!pair)return;
-  const eu=parseFloat(pair.europeChange),mx=parseFloat(pair.mxnChange),score=Number.isFinite(parseFloat(pair.score))?parseFloat(pair.score):null;
+  const signals=bias?.signals||[];
+  const latest=(name)=>{
+    const row=signals.find(item=>String(item.name||'').toLowerCase()===name.toLowerCase());
+    return row&&Number.isFinite(parseFloat(row.change))?parseFloat(row.change):null;
+  };
+  const eu=Number.isFinite(parseFloat(pair.europeChange))?parseFloat(pair.europeChange):latest('EUR/USD');
+  const mx=Number.isFinite(parseFloat(pair.mxnChange))?parseFloat(pair.mxnChange):latest('USD/MXN');
+  const score=Number.isFinite(parseFloat(pair.score))?parseFloat(pair.score):null;
   $('#euVar').textContent=Number.isFinite(eu)?signed(eu,2):'\u2014';$('#euVar').className='var '+(eu<0?'dn':eu>0?'up':'nt');
   $('#mxVar').textContent=Number.isFinite(mx)?signed(mx,2):'\u2014';$('#mxVar').className='var '+(mx>0?'up':mx<0?'dn':'nt');
   const state=pair.state||'aguardando';
-  $('#euChip').textContent=eu>0?'EURO FORTE':eu<0?'EURO FRACO':'AGUARDANDO';$('#euChip').className='pill '+(eu>0?'g':eu<0?'r':'a');
-  $('#mxChip').textContent=mx>0?'PESO FRACO':mx<0?'PESO FORTE':'AGUARDANDO';$('#mxChip').className='pill '+(mx>0?'g':mx<0?'r':'a');
+  const staleEu=signals.find(item=>item.name==='EUR/USD')?.stale===true;
+  const staleMx=signals.find(item=>item.name==='USD/MXN')?.stale===true;
+  $('#euChip').textContent=eu===null?'AGUARDANDO':staleEu?'ÚLTIMO DADO':eu>0?'EURO FORTE':'EURO FRACO';$('#euChip').className='pill '+(staleEu?'a':eu>0?'g':eu<0?'r':'a');
+  $('#mxChip').textContent=mx===null?'AGUARDANDO':staleMx?'ÚLTIMO DADO':mx>0?'PESO FRACO':'PESO FORTE';$('#mxChip').className='pill '+(staleMx?'a':mx>0?'g':mx<0?'r':'a');
   $('#parScore').textContent=score===null?'?':(score>0?'+':'')+score;$('#parScore').className=score===null?'nt':score>0?'up':score<0?'dn':'nt';
   $('#parLabel').textContent=pair.label||'PAR AGUARDANDO';$('#parLabel').className='pill '+(state==='compradora'?'g':state==='vendedora'?'r':'a');
   if(score!==null)$('#parMarker').style.left=((clamp(score,-100,100)+100)/2)+'%';
-  const mxnCross=Number.isFinite(parseFloat(pair.eurMxnChange))?signed(pair.eurMxnChange,2):'sem dado fresco';
-  const brlCross=Number.isFinite(parseFloat(pair.eurBrlChange))?signed(pair.eurBrlChange,2):'sem dado fresco';
+  const mxnCross=Number.isFinite(parseFloat(pair.eurMxnChange))?signed(pair.eurMxnChange,2):(latest('EUR/MXN')===null?'sem dado':signed(latest('EUR/MXN'),2)+' · antigo');
+  const brlCross=Number.isFinite(parseFloat(pair.eurBrlChange))?signed(pair.eurBrlChange,2):(latest('EUR/BRL')===null?'sem dado':signed(latest('EUR/BRL'),2)+' · antigo');
   const crossEl=$('#parCrosses');if(crossEl)crossEl.textContent='EUR/MXN '+mxnCross+' \u00b7 EUR/BRL '+brlCross;
   let note=pair.explain||'Sem conflu\u00eancia suficiente no par.';
   if(score!==null&&score>=25&&(Math.abs(parseFloat(bias.score)||0)<25||Math.sign(score)!==Math.sign(parseFloat(bias.score)||0)))note+=' O score geral ainda est\u00e1 neutro ou em conflito; a conflu\u00eancia relativa j\u00e1 aponta compra, mas o restante do painel n\u00e3o confirmou.';
   else if(score!==null&&score<=-25&&(Math.abs(parseFloat(bias.score)||0)<25||Math.sign(score)!==Math.sign(parseFloat(bias.score)||0)))note+=' O score geral ainda est\u00e1 neutro ou em conflito; a conflu\u00eancia relativa j\u00e1 aponta venda, mas o restante do painel n\u00e3o confirmou.';
-  $('#parNote').textContent=note;
+  $('#parNote').textContent=score===null&&signals.some(item=>['EUR/USD','USD/MXN','EUR/MXN','EUR/BRL'].includes(item.name)&&item.stale)
+    ? note+' Últimos valores exibidos apenas como referência; estão fora do score por falta de atualização recente.' : note;
 }
 
 function findSignal(signals,name){
