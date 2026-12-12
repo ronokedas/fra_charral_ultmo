@@ -914,6 +914,16 @@ async function requestWake(){
   }catch(_){toast('warn','Wake Lock negado','Não foi possível manter a tela acesa.');}
 }
 function setupInteractions(){
+  const cockpitButton=$('#btnCockpit');
+  const cockpitSupported=()=>window.matchMedia('(min-width:1600px) and (min-height:850px)').matches;
+  if(cockpitSupported())document.body.classList.add('cockpit');
+  if(cockpitButton)cockpitButton.addEventListener('click',()=>{
+    if(!cockpitSupported()){toast('info','Cockpit Full HD','O modo compacto fica disponível em monitores Full HD.');return;}
+    const active=document.body.classList.toggle('cockpit');
+    cockpitButton.setAttribute('aria-pressed',String(active));
+    cockpitButton.textContent=active?'Cockpit':'Completo';
+    window.dispatchEvent(new Event('resize'));
+  });
   document.addEventListener('pointerdown',unlockAudio,{once:true});
   $('#btnSound').addEventListener('click',()=>{
     S.sound=!S.sound;$('#btnSound').setAttribute('aria-pressed',String(S.sound));$('use',$('#btnSound')).setAttribute('href',S.sound?'#i-vol':'#i-vol-x');
