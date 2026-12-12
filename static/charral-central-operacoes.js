@@ -1106,8 +1106,10 @@ function setupInteractions(){
     event.preventDefault();document.body.classList.remove('cockpit');
     if(cockpitButton){cockpitButton.setAttribute('aria-pressed','false');cockpitButton.textContent='Completo';}
     history.replaceState(null,'',link.getAttribute('href'));
-    requestAnimationFrame(()=>target.scrollIntoView({behavior:'smooth',block:'start'}));
     window.dispatchEvent(new Event('resize'));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      target.scrollIntoView({behavior:'smooth',block:'start'});
+    }));
   };
   $('#side')?.addEventListener('click',revealHiddenSection);
   $('#bnav')?.addEventListener('click',revealHiddenSection);
