@@ -852,7 +852,7 @@ function aggregateCandles(tf){
 }
 const CH=S.chart;
 function chartFormatTime(value){
-  if(S.tf==='1d'||CH.showUsdBrl)return chartFormatDate(value);
+  if(CH.displayedDaily)return chartFormatDate(value);
   const stamp=typeof value==='number'?value:Date.UTC(value.year,value.month-1,value.day)/1000;
   return new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(stamp*1000));
 }
@@ -863,7 +863,8 @@ function chartFormatDate(value){
 function chartLegend(c){
   if(!c){$('#chartLegend').textContent='-';return;}
   const delta=c.close-c.open,pct=c.open?(delta/c.open)*100:0;
-  $('#chartLegend').textContent=`${chartFormatDate(c.time)}${S.tf==='1d'||CH.showUsdBrl?'':' '+chartFormatTime(c.time)} | A ${number(c.open,1)} | M ${number(c.high,1)} | m ${number(c.low,1)} | F ${number(c.close,1)} | Desde a abertura: ${signed(delta,1,' pts')} (${signed(pct,2)})`;
+  const fallback=CH.dailyFallback?`${S.tf==='60'?'H1':'M'+S.tf} indisponível · exibindo 1D | `:'';
+  $('#chartLegend').textContent=`${fallback}${chartFormatDate(c.time)}${CH.displayedDaily?'':' '+chartFormatTime(c.time)} | A ${number(c.open,1)} | M ${number(c.high,1)} | m ${number(c.low,1)} | F ${number(c.close,1)} | Desde a abertura: ${signed(delta,1,' pts')} (${signed(pct,2)})`;
 }
 function chartCreate(){
   const host=$('#chartContainer');if(!host||!window.LightweightCharts)throw new Error('TradingView Lightweight Charts indisponível');
@@ -927,6 +928,11 @@ function updateChart(state){
   const chart=state.chart||{};
   const reference=chart.reference||{},showingReference=CH.showUsdBrl===true;
   const daily=S.tf==='1d';
+  const intraday=chart.intraday||{};
+  const dailyFallback=!showingReference&&!daily&&!intraday.candles?.length&&!!chart.candles?.length;
+  if(CH.dailyFallback!==dailyFallback)CH.historyOffset=0;
+  CH.dailyFallback=dailyFallback;
+  CH.displayedDaily=showingReference||daily||CH.dailyFallback;
   for(const button of $$('#tfBtns [data-tf]')){
     const active=button.dataset.tf===(showingReference?'1d':S.tf);
     button.classList.toggle('active',active);
@@ -934,9 +940,8 @@ function updateChart(state){
     button.disabled=showingReference&&button.dataset.tf!=='1d';
     button.title=button.disabled?'A comparação USDBRLUSDT está disponível em 1D.':'';
   }
-  const intraday=chart.intraday||{};
-  const all=(showingReference?reference.candles:daily?chart.candles:intraday.candles)||[];
-  const size=daily||showingReference?20:all.length;
+  const all=(showingReference?reference.candles:CH.displayedDaily?chart.candles:intraday.candles)||[];
+  const size=CH.displayedDaily?20:all.length;
   const sliceEnd=Math.max(0,all.length-CH.historyOffset);
   const shown=all.slice(Math.max(0,sliceEnd-size),sliceEnd);
   const session=shown.at(-1)?.date||chart.expectedSession||'—';
@@ -949,7 +954,10 @@ function updateChart(state){
     :`${candleSource} · ${chart.symbol||'WDO'} · ${lastShown?.date||'aguardando OHLC completo'} · ${chart.status==='closed'?'fechamento do último pregão':chart.status==='delayed'?'último fechamento atrasado':'fechamento não confirmado'}.`;
   $('#chartReference').hidden=!showingReference&&!reference.candles?.length;
   $('#chartReference').textContent=showingReference?'Mostrar WDO B3':'Comparar USDBRLUSDT';
-  if(!daily&&!showingReference){
+  if(CH.dailyFallback){
+    $('#chartStatus').textContent='EXIBINDO 1D';
+    $('#chartSourceNote').textContent='A fonte ainda não retornou velas intradiárias. Exibindo o histórico diário do WDO.';
+  }else if(!daily&&!showingReference){
     $('#chartStatus').textContent=shown.length?'WDO INTRADIÁRIO':'SEM VELAS INTRADIÁRIAS';
     $('#chartSourceNote').textContent=shown.length
       ? `${intraday.source} · ${intraday.symbol} · ${intraday.session}`
@@ -962,11 +970,11 @@ function updateChart(state){
   if(!CH.chart)return;
   S.candles=shown.map(c=>({t:c.time,o:c.open,h:c.high,l:c.low,c:c.close}));
   CH.sessionStart=intraday.sessionStart;
-  CH.chart.timeScale().applyOptions({timeVisible:!daily&&!showingReference});
-  const seriesKey=`${session}|${S.tf}|${showingReference}|${CH.historyOffset}`;
+  CH.chart.timeScale().applyOptions({timeVisible:!CH.displayedDaily});
+  const seriesKey=`${session}|${S.tf}|${CH.displayedDaily}|${showingReference}|${CH.historyOffset}`;
   const changed=CH.seriesKey!==seriesKey;
   CH.seriesKey=seriesKey;
-  chartSetData(aggregateCandles(showingReference?'1d':S.tf),changed);
+  chartSetData(aggregateCandles(CH.displayedDaily?'1d':S.tf),changed);
 }
 function renderState(state,initial=false){
   S.state=state;
