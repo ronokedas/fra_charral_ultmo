@@ -43,8 +43,8 @@
   main { width: calc(100% - 138px); max-width: none; margin-left: 138px; padding: 15px 8px 20px 0; }
   .grid { gap: 8px; }
   .cockpit-row { display: contents; }
-  body.cockpit { height: 100vh; overflow: hidden; }
-  body.cockpit main { height: calc(100vh - 80px); overflow: hidden; padding: 15px 8px 30px 0; }
+  body.cockpit { min-height: 100vh; overflow-x: hidden; overflow-y: auto; }
+  body.cockpit main { min-height: calc(100vh - 80px); overflow: visible; padding: 15px 8px 30px 0; }
   body.cockpit #operacao {
     display: grid;
     height: 100%;
@@ -390,3 +390,27 @@
 .copy-value:disabled { opacity: .45; }
 .copy-value .ic { width: 13px; height: 13px; }
 .param .copy-value { position: absolute; top: 7px; right: 7px; }
+
+
+/* Full HD Cockpit: normal document scrolling instead of a viewport-sized grid. */
+@media (min-width: 1600px) and (min-height: 850px) {
+  body.cockpit main {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  body.cockpit #operacao {
+    height: auto;
+    min-height: 0;
+    grid-template-rows:
+      clamp(280px, 29.6vh, 320px)
+      clamp(400px, 41.7vh, 450px)
+      clamp(360px, 38.9vh, 420px);
+    grid-auto-rows: auto;
+  }
+}
+
+/* The cross-origin chart iframe captures wheel input; let Cockpit scroll through it. */
+body.cockpit #grafico iframe {
+  pointer-events: none;
+}

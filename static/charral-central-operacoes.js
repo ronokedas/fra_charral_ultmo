@@ -201,7 +201,31 @@ function independentGroupName(name){
 function renderBias(bias,agenda,marketState){
   if(!bias)return;
   const score=parseFloat(bias.score),coverage=parseFloat(bias.freshPct),confidence=parseFloat(bias.confidence);
-  const activeSignals=(bias.signals||[]).filter(signal=>signal.active===true&&signal.stale!==true);
+  const signals=Array.isArray(bias.signals)?bias.signals:[];
+  const observedSignals=signals.filter(signal=>Number.isFinite(parseFloat(signal.ageMin))
+    &&parseFloat(signal.ageMin)>=0
+    &&typeof signal.observedAt==='string'&&Number.isFinite(Date.parse(signal.observedAt)));
+  const activeSignals=observedSignals.filter(signal=>signal.active===true&&signal.stale!==true
+    &&parseFloat(signal.ageMin)<=30);
+  const staleSignals=signals.filter(signal=>signal.stale===true
+    ||(Number.isFinite(parseFloat(signal.ageMin))&&parseFloat(signal.ageMin)>30));
+  const freshestSignal=observedSignals.reduce((latest,signal)=>
+    !latest||parseFloat(signal.ageMin)<parseFloat(latest.ageMin)?signal:latest,null);
+  const ageLabel=age=>{
+    const minutes=Math.max(0,Math.round(age)),days=Math.floor(minutes/1440);
+    const hours=Math.floor((minutes%1440)/60),remaining=minutes%60;
+    return days?days+'d '+hours+'h':hours?hours+'h'+String(remaining).padStart(2,'0'):minutes+'min';
+  };
+  const latestObservation=freshestSignal?(()=>{
+    const date=new Date(freshestSignal.observedAt);
+    const formatted=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
+    return 'Última observação: '+formatted+' BRT (há '+ageLabel(parseFloat(freshestSignal.ageMin))+'; '+(freshestSignal.source||'fonte não informada')+').';
+  })():'';
+  const freshnessSummary=!signals.length?'Motor sem sinais intermercado.'
+    :!observedSignals.length?'Sem timestamps válidos em '+signals.length+' sinais recebidos.'
+    :!activeSignals.length?'Sem sinais frescos: 0/'+signals.length+' ativos; '+staleSignals.length+' antigos.'
+    :'Sinais frescos: '+activeSignals.length+'/'+signals.length+' ativos; cobertura '+(Number.isFinite(coverage)?number(coverage,0)+'%':'indisponível')+'.';
+  const freshnessContext=[freshnessSummary,latestObservation].filter(Boolean).join(' ');
   const concordance=parseFloat(bias.concordance);
   const coverageOk=Number.isFinite(coverage)&&coverage>=60;
   const activeGroups=new Set(activeSignals.map(signal=>independentGroupName(signal.group)));
@@ -214,8 +238,10 @@ function renderBias(bias,agenda,marketState){
   const sign=Number.isFinite(score)&&score>0?'+':Number.isFinite(score)&&score<0?'−':'';
   $('#scoreVal').innerHTML=scoreVisible?escapeHtml(sign+Math.abs(score))+'<small> /100</small>':'—<small> /100</small>';
   $('#scoreVal').className=scoreVisible?(score>0?'up':score<0?'dn':'nt'):'nt';
-  $('#biasLabel').textContent=wait?(activeSignals.length?'AGUARDAR':'AGUARDANDO DADOS FRESCOS'):(bias.label||'SEM CLASSIFICAÇÃO');
+  const waitingLabel=activeSignals.length?'AGUARDAR':observedSignals.length?'DADOS ANTIGOS':'SEM COTAÇÕES';
+  $('#biasLabel').textContent=wait?waitingLabel:(bias.label||'SEM CLASSIFICAÇÃO');
   $('#biasLabel').className='pill '+(wait?'a':bias.level>0?'g':bias.level<0?'r':'a');
+  $('#biasLabel').title=wait?freshnessContext:'Viés calculado a partir de sinais intermercado qualificados.';
   $('#gaugeNeedle').style.transform=`rotate(${clamp(Number.isFinite(score)?score:0,-100,100)/100*90}deg)`;
   $('#agreeVal').textContent=Number.isFinite(concordance)?`${number(concordance,0)}%`:'—';
   $('#confidenceVal').textContent=Number.isFinite(confidence)?`${number(confidence,0)}%`:'N/C';
@@ -251,12 +277,23 @@ function renderBias(bias,agenda,marketState){
   }
   $('#scoreVal').title='Escore direcional interno do motor; não representa probabilidade de lucro.';
   $('#confidenceVal').title='Indicador interno do motor; não representa probabilidade de lucro.';
+  const signalCountText=activeSignals.length+'/'+signals.length+' sinais ativos; '+staleSignals.length+' antigos.';
+  $('#confidenceVal').title='Indicador interno do motor (70% concordância + 30% cobertura fresca). '+signalCountText+' Não representa probabilidade de lucro.';
+  $('#freshVal').title='Cobertura ponderada de sinais observados em até 15 minutos. '+signalCountText;
   const daily=marketState?.outlook||{side:'wait',reason:'Aguardando leitura diária do WDO.'};
-  const reason= !marketOpen?'Mercado fechado ou cotação WDO não validada; o fechamento é apenas referência.':
-    !coverageOk?`Cobertura fresca insuficiente (${Number.isFinite(coverage)?number(coverage,0)+'%':'indisponível'}; mínimo operacional 60%).`:
-    !confirmationOk?'Confirmação insuficiente: exige pelo menos dois grupos independentes com sinais frescos e concordância mínima de 60%.':
-    blocked?'Bloqueio operacional ativo por notícia ou atuação do BCB.':(daily.reason||'Confluência confirmada pelos dados disponíveis.');
+  const reasonParts=[];
+  if(!coverageOk){
+    const sourceError=String(marketState?.quotesError||'').trim();
+    reasonParts.push(freshnessContext+(sourceError&&!observedSignals.length?' Coletor: '+sourceError+'.':'')
+      +' Cobertura fresca '+(Number.isFinite(coverage)?number(coverage,0)+'%':'indisponível')+'; mínimo operacional 60%.');
+  }
+  if(!marketOpen)reasonParts.push('Mercado fechado ou cotação WDO não validada; fechamento é apenas referência.');
+  if(coverageOk&&!confirmationOk)reasonParts.push('Confirmação insuficiente: exige pelo menos dois grupos independentes com sinais frescos e concordância mínima de 60%.');
+  if(blocked)reasonParts.push('Bloqueio operacional ativo por notícia ou atuação do BCB.');
+  const reason=reasonParts.length?reasonParts.join(' '):(daily.reason||'Confluência confirmada pelos dados disponíveis.');
   renderOutlook(wait?{side:'wait',reason}:daily);
+  $('#outlookReason').title=reason;
+  $('#outlookReason').setAttribute('aria-label',reason);
   renderMacroAlert(bias,marketState,blocked);
   renderGroups(bias,marketState);
 }
@@ -1064,7 +1101,7 @@ function setupInteractions(){
     window.dispatchEvent(new Event('resize'));
   });
   const revealHiddenSection=event=>{
-    const link=event.target.closest('a[data-spy]');if(!link)return;
+    const link=event.target.closest('a[href^="#"]');if(!link)return;
     const target=document.querySelector(link.getAttribute('href'));if(!target||getComputedStyle(target).display!=='none')return;
     event.preventDefault();document.body.classList.remove('cockpit');
     if(cockpitButton){cockpitButton.setAttribute('aria-pressed','false');cockpitButton.textContent='Completo';}
@@ -1074,6 +1111,7 @@ function setupInteractions(){
   };
   $('#side')?.addEventListener('click',revealHiddenSection);
   $('#bnav')?.addEventListener('click',revealHiddenSection);
+  document.querySelector('#eventoCard a[href="#agendaCard"]')?.addEventListener('click',revealHiddenSection);
   const syncResponsiveMode=()=>{
     if(!cockpitSupported()&&document.body.classList.contains('cockpit')){
       document.body.classList.remove('cockpit');

@@ -332,7 +332,7 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   #operacao .note{margin-top:6px}
 }
 @media (min-width:1600px) and (min-height:1000px){
-  body.cockpit main{height:calc(100vh - var(--hdr) - 10px);overflow:hidden;padding-bottom:10px}
+  body.cockpit main{min-height:calc(100vh - var(--hdr) - 10px);height:auto;overflow:visible;padding-bottom:10px}
   body.cockpit #operacao{grid-template-rows:clamp(220px,23vh,250px) clamp(280px,32vh,350px) clamp(260px,28vh,300px);align-items:stretch}
   body.cockpit #operacao>.card{min-width:0;min-height:0;overflow:hidden}
   body.cockpit #biasCard .gauge-wrap{width:150px;height:90px;margin-top:-5px}
@@ -818,10 +818,10 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 <!-- ══ HEADER — BIND: relógio servidor BRT, status websocket, próximo evento 3★ ══ -->
 <header id="hdr">
   <div class="hdr-row">
-    <div class="brand">
+    <a class="brand" href="/" aria-label="CHARRAL - voltar ao inicio">
       <span class="mark"><svg class="ic" style="color:var(--green)"><use href="#i-logo"/></svg></span>
       <div><b>CHARRAL</b></div><span class="brand-divider" aria-hidden="true"></span><small class="brand-subtitle">CENTRAL DE OPERAÇÕES</small>
-    </div>
+    </a>
     <span class="sess" id="sessionContract">WDO · F27</span>
     <span class="chip market-chip closed" id="marketChip" title="Estado do pregão B3">MERCADO FECHADO</span>
     <span class="chip bcb" id="bcbChip" title="BCB atuou no mercado de câmbio hoje"><svg class="ic" style="width:13px;height:13px"><use href="#i-zap"/></svg>BCB atuou</span>
