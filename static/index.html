@@ -323,18 +323,18 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 }
 @media (min-width:1600px) and (min-height:850px){
   body.cockpit main{height:calc(100vh - var(--hdr) - 10px);overflow:hidden;padding-bottom:10px}
-  body.cockpit #operacao{grid-template-rows:300px 350px 230px;align-items:stretch}
-  body.cockpit #biasCard{grid-column:1 / span 5;grid-row:1;min-height:0;height:300px}
-  body.cockpit #precoCard{grid-column:6 / span 4;grid-row:1;min-height:0;height:300px}
-  body.cockpit #eventoCard{grid-column:10 / span 3;grid-row:1;min-height:0;height:300px}
-  body.cockpit #grafico{grid-column:1 / span 8;grid-row:2;height:350px}
-  body.cockpit #niveis{grid-column:9 / span 4;grid-row:2;height:350px}
-  body.cockpit #confluencias{grid-column:1 / span 5;grid-row:3;height:230px;overflow:auto}
-  body.cockpit #par{grid-column:6 / span 3;grid-row:3;height:230px}
-  body.cockpit #resumo{display:block;grid-column:9 / span 4;grid-row:3;height:230px;overflow:hidden}
+  body.cockpit #operacao{grid-template-rows:clamp(245px,28vh,300px) clamp(285px,33vh,350px) clamp(180px,22vh,230px);align-items:stretch}
+  body.cockpit #biasCard{grid-column:1 / span 5;grid-row:1;min-height:0;height:auto}
+  body.cockpit #precoCard{grid-column:6 / span 4;grid-row:1;min-height:0;height:auto}
+  body.cockpit #eventoCard{grid-column:10 / span 3;grid-row:1;min-height:0;height:auto}
+  body.cockpit #grafico{grid-column:1 / span 8;grid-row:2;height:auto}
+  body.cockpit #niveis{grid-column:9 / span 4;grid-row:2;height:auto}
+  body.cockpit #confluencias{grid-column:1 / span 5;grid-row:3;height:auto;overflow:auto}
+  body.cockpit #par{grid-column:6 / span 3;grid-row:3;height:auto}
+  body.cockpit #resumo{display:block;grid-column:9 / span 4;grid-row:3;height:auto;overflow:hidden}
   body.cockpit #extremos,body.cockpit #vtc,body.cockpit #parametros,body.cockpit #panorama,
   body.cockpit #jurosbr,body.cockpit #agendaCard,body.cockpit #configuracoes{display:none}
-  body.cockpit #grafico .chart-wrap{height:260px}
+  body.cockpit #grafico .chart-wrap{height:clamp(200px,24vh,260px)}
   body.cockpit #biasCard .gauge-wrap{width:205px;margin-top:-4px}
   body.cockpit #biasCard .gauge-center{margin-top:-28px}
   body.cockpit #biasCard .drivers{margin-top:8px}
@@ -348,6 +348,20 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   body.cockpit #resumo #resumoText{font-size:12px;line-height:1.45;max-height:92px;overflow:hidden}
   body.cockpit #resumo .resumo-actions{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
   body.cockpit #resumo .resumo-actions .btn{min-height:30px;padding:6px 9px;font-size:10px}
+}
+@media (min-width:1600px) and (min-height:850px) and (max-height:980px){
+  body.cockpit main{padding-top:12px}
+  body.cockpit #operacao{gap:8px}
+  body.cockpit #operacao>.card{padding:10px}
+  body.cockpit .kick{margin-bottom:7px}
+  body.cockpit #biasCard .gauge-wrap{width:170px}
+  body.cockpit #biasCard .bias-stats{margin-top:5px;gap:9px}
+  body.cockpit #biasCard .drivers{display:none}
+  body.cockpit #precoCard #estPrice{font-size:38px}
+  body.cockpit #grafico .chart-wrap{height:190px}
+  body.cockpit #niveis .lv{padding:4px 6px}
+  body.cockpit #niveis .level-status{display:none}
+  body.cockpit #resumo .note{font-size:10px}
 }
 @media (min-width:1600px) and (min-height:850px){
   body:not(.cockpit) #btnCockpit{color:var(--amber);border-color:rgba(255,176,32,.45)}
