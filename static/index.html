@@ -921,7 +921,7 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <div class="price-metric"><span>ABERTURA</span><b id="priceOpen">—</b></div>
       <div class="price-metric"><span>MÁXIMA</span><b id="priceHigh">—</b></div>
       <div class="price-metric"><span>MÍNIMA</span><b id="priceLow">—</b></div>
-      <div class="price-metric"><span>VAR. DIA</span><b id="priceChange">—</b></div>
+      <div class="price-metric"><span>VS. FECH. ANT.</span><b id="priceChange">—</b></div>
     </div>
     <div class="price-source" id="priceSourceMeta">Aguardando fonte e data do último negócio.</div>
     <div class="price-source" id="dolClose"></div>
@@ -945,7 +945,12 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <div class="chart-source-note" id="chartSourceNote" aria-live="polite">Aguardando velas de USD/BRL.</div>
     <div class="chart-top">
       <div class="tfs" id="tfBtns" role="group" aria-label="Intervalo das velas">
-        <button type="button" class="tf active" data-tf="1d" aria-pressed="true">1D</button>
+        <button type="button" class="tf active" data-tf="1" aria-pressed="true">M1</button>
+        <button type="button" class="tf" data-tf="5" aria-pressed="false">M5</button>
+        <button type="button" class="tf" data-tf="15" aria-pressed="false">M15</button>
+        <button type="button" class="tf" data-tf="30" aria-pressed="false">M30</button>
+        <button type="button" class="tf" data-tf="60" aria-pressed="false">H1</button>
+        <button type="button" class="tf" data-tf="1d" aria-pressed="false">1D</button>
       </div>
       <div class="chart-tools" role="group" aria-label="Controles do gráfico">
         <button class="chart-tool chart-fit" id="chartReference" type="button" hidden>Comparar USDBRLUSDT</button>
@@ -959,9 +964,9 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
       <p id="chartEmpty">Sem velas disponíveis.</p>
     </div>
     <p id="chartLegend">—</p>
-    <p class="chart-hint">Velas diárias oficiais do Mini Dólar (WDO) · seta para percorrer o histórico.</p>
+    <p class="chart-hint">Velas do Mini Dólar (WDO) · selecione o intervalo.</p>
   </section><section class="card c4" id="niveis" aria-label="Níveis do indicador">
-    <div class="kick"><svg class="ic"><use href="#i-target"/></svg>NÍVEIS OPERACIONAIS<span class="spacer"></span><span class="pill b" title="Deslocamento fixo da fórmula Frajola: máxima e mínima em ±24 pontos">F10 ±24 pts</span></div>
+    <div class="kick"><svg class="ic"><use href="#i-target"/></svg>Marcações Paridades<span class="spacer"></span><span class="pill b" title="Deslocamento fixo da fórmula Frajola: máxima e mínima em ±24 pontos">F10 ±24 pts</span></div>
     <div class="sw-row" style="padding:2px 0 8px"><span style="display:flex;align-items:center;gap:7px"><svg class="ic" style="width:14px;height:14px;color:var(--teal)"><use href="#i-vol"/></svg>Voz de toque</span><input type="checkbox" class="sw" id="voiceToggle" checked aria-label="Voz de toque"></div>
     <div id="levelStatus" class="level-status">Aguardando fechamento DOL cheio e base diária validada.</div>
     <div id="levelRows"><p class="note">Aguardando níveis reais do backend.</p></div>
@@ -1062,7 +1067,7 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <div class="kick"><svg class="ic"><use href="#i-db"/></svg>Juros Brasil</div>
     <div class="jr"><span>Selic meta</span><b>—</b></div>
     <div class="jr"><span>CDI</span><b>—</b></div>
-    <div class="jr"><span>Focus R8/2026</span><b>—</b></div>
+    <div class="jr"><span>Focus Selic</span><b>—</b></div>
     <div class="jr"><span>Focus IPCA 2026</span><b>—</b></div>
     <div class="jr"><span>Focus câmbio 2026</span><b>—</b></div>
     <p class="note" id="jurosBrMeta" style="margin-top:10px">Juro Brasil alto/subindo = carry a favor do real (pressão vendedora no dólar); queda de Selic esperada reduz esse suporte. Fonte: BCB SGS + Focus (Olinda).</p>

@@ -69,7 +69,7 @@ const S = {
   alerts:[], unread:0, seenTouches:new Set(), approachArmed:new Map(),
   newsSent:new Set(), previousPrice:null, pollBusy:false, configBusy:false,
   macroAlert:{direction:null,count:0,lastSnapshot:null,activeDirection:null},
-  candles:[], tf:'1d', chart:{chart:null,series:null,priceLines:[],dataCount:0,lastCandle:null,visibleRange:null,historyOffset:0}
+  candles:[], tf:'1', chart:{chart:null,series:null,dataCount:0,lastCandle:null,visibleRange:null,historyOffset:0}
 };
 const nowMs = () => S.serverMs===null ? null : S.serverMs+(performance.now()-S.serverPerf);
 const setConnection = state => {
@@ -178,7 +178,8 @@ function sourceValid(key,item,params,state){
     const brapi=src.match(/^brapi pro (dol[a-z]\d{2}) \| close \(last trade\) (\d{2}\/\d{2}\/\d{4})=/);
     const brapiDate=String(params?.diaReferencia||'').trim();
     const brapiValid=!!brapi&&brapi[2]===brapiDate;
-    return brapiValid||(src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('noticias agricolas')&&src.includes('b3')&&src.includes('fechamento 10/12/2026')&&src.includes('dolf27'));
+    const investingValid=src.startsWith('investing.com dol · ohlc diário')&&src.endsWith(' · '+brapiDate);
+    return brapiValid||investingValid||(src.includes('mesa do dolar')&&src.includes('fechamento'))||(src.includes('noticias agricolas')&&src.includes('b3')&&src.includes('fechamento 10/12/2026')&&src.includes('dolf27'));
   }
   return false;
 }
@@ -440,10 +441,11 @@ function renderPanorama(state){
     const rows=$$('.jr',juros);
     const vals=jb?.ok?[
       ['Selic meta',jb.selicMeta,'%'],['CDI',jb.cdiAnual,'% a.a.'],
-      ['Focus Selic',jb.focusSelic?.mediana,'%'],['Focus IPCA',jb.focusIpca?.mediana,'%'],
+      [jb.focusSelicProxima?.reuniao?'Focus '+jb.focusSelicProxima.reuniao:'Focus Selic',
+        jb.focusSelicProxima?.mediana??jb.focusSelic?.mediana,'%'],['Focus IPCA',jb.focusIpca?.mediana,'%'],
       ['Focus c\u00e2mbio',jb.focusCambio?.mediana,' R$']
     ]:null;
-    rows.forEach((row,i)=>{const v=vals?.[i],b=$('b',row);if(b)b.textContent=v&&v[1]!==null&&v[1]!==undefined?number(v[1],2)+(v[2]||''):'\u2014';});
+    rows.forEach((row,i)=>{const v=vals?.[i],b=$('b',row);if(i===2)$('span',row).textContent=v?.[0]||'Focus Selic';if(b)b.textContent=v&&v[1]!==null&&v[1]!==undefined?number(v[1],2)+(v[2]||''):'Indisponível';});
     const note=$('#jurosBrMeta');
     if(note)note.textContent=jb?.ok
       ?`BCB SGS \u00b7 Selic ${jb.selicData||'data n\u00e3o informada'} \u00b7 Focus ${jb.focusData||'data n\u00e3o informada'}. Selic/CDI elevados favorecem o carry do real; proje\u00e7\u00f5es Focus mostram a expectativa do mercado.`
@@ -477,15 +479,16 @@ function renderPrice(state){
   $('#priceOpen').textContent=Number.isFinite(opened)?number(opened,2):'—';
   $('#priceHigh').textContent=Number.isFinite(high)?number(high,2):'—';
   $('#priceLow').textContent=Number.isFinite(low)?number(low,2):'—';
-  const compactPrice=($('#precoCard')?.clientWidth||0)<440;
-  $('#priceChange').textContent=Number.isFinite(changePct)?(compactPrice?signed(changePct,2):`${signed(change,2,' pts')} · ${signed(changePct,2)}`):'—';
-  $('#priceChange').title=Number.isFinite(changePct)?`${signed(change,2,' pontos')} (${signed(changePct,2)})`:'Variação diária indisponível';
+  $('#priceChange').textContent=Number.isFinite(changePct)?signed(changePct,2):'—';
+  $('#priceChange').parentElement.title=Number.isFinite(changePct)?`Fechamento contra fechamento anterior: ${signed(change,2,' pontos')} (${signed(changePct,2)})`:'Variação contra o fechamento anterior indisponível';
   $('#priceChange').className=Number.isFinite(changePct)?(changePct>0?'up':changePct<0?'dn':'nt'):'';
   const symbol=last?.symbol||state.chart?.symbol||'WDO';
   const date=last?.date||state.chart?.session||'data não informada';
   const source=live?(p.spotFonte||'estimativa WDO validada'):(ref.source||'fonte indisponível');
   const at=live?(p.spotTimestamp||p.atualizadoEm||state.updatedAt||'horário não informado'):date;
-  $('#priceSourceMeta').textContent=`${symbol} · ${live?'cotação validada':ref.mode==='close'?'fechamento':'último valor'} · ${at} · ${source}`;
+  const priceMeta=$('#priceSourceMeta');
+  priceMeta.textContent=`${symbol} · ${at} · ${source}`;
+  priceMeta.title=priceMeta.textContent;
   $('#sidePrice').textContent=Number.isFinite(value)?number(value,2):'—';
   const dol=references.dol;
   $('#dolClose').textContent=dol?'DOL B3 · '+number(dol.value,2)+' · '+dol.observedAt:'DOL B3 · Indisponível';
@@ -528,6 +531,7 @@ function renderLevels(state){
     return `<div class="lv" data-level="${key}"><span class="lv-ic" style="background:${color}"></span>
       <div class="lv-info"><span class="nm">${name}</span><span class="vl">${valid?number(value,1):dolMissing?'aguardando DOL':daysMissing?'aguardando DiasDI':'aguardando validacao'}</span><span class="lv-description">${descriptions[key]}</span></div>
       <div class="lv-right"><span class="lv-dist mono">${d?`${d.points} pts ${d.side}`:'\u2014'}</span><span class="lv-ctx">${context}</span></div>
+      <button class="copy-value" data-copy="${valid?value.toFixed(1).replace('.',','):''}" aria-label="Copiar ${name}" ${valid?'':'disabled'}>Copiar</button>
       <button class="bell" data-alert="${key}" aria-pressed="${enabled}" title="Alternar alerta de ${name}"><svg class="ic" style="width:15px;height:15px"><use href="#${enabled?'i-bell':'i-bell-off'}"/></svg></button></div>`;
   }).join('');
 }
@@ -580,18 +584,15 @@ function renderParams(params,state){
     const dxyLabel=String(dxyItem?.source||'').toLowerCase().includes('manual')?'DXY manual \u00b7 provis\u00f3rio':params.dxyFinal?'DXY 08:55 final':dxyPrevious?`DXY ${params.dxyAnteriorData} provis\u00f3rio at\u00e9 08:55`:'DXY 08:55 pendente';
     meta.textContent=`Base ${params.diaReferencia||'\u2014'} \u00b7 preg\u00e3o ${params.diaOperacao||'\u2014'} \u00b7 coletado ${params.atualizadoEm||'\u2014'} \u00b7 ${dxyLabel}`;
   }
-  const defs=[['DOLAnterior','pts',1],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','preg\u00f5es',0]];
+  const defs=[['DOLAnterior','pts',0],['DXY0855','%',2],['TaxaDI','% a.a.',3],['USDComercial','pts',0],['DiasDI','preg\u00f5es',0]];
   $('#paramsGrid').innerHTML=defs.map(([key,unit,digits],i)=>{
     const item=items.find(x=>x.key===key),previous=key==='DXY0855'&&dxyPrevious;
-    const valid=sourceValid(key,item,params,state)||previous;
-    let value='AGUARDANDO VALIDA\u00c7\u00c3O',raw='',pendingClass='';
-    if(valid){
-      const n=parseFloat(item.value);
-      const display=key==='DOLAnterior'?Math.trunc(n):(key==='DiasDI'||key==='USDComercial')?Math.round(n):Number(n.toFixed(digits));
-      value=key==='DXY0855'?signed(display,digits,''):key==='DOLAnterior'?String(display):key==='USDComercial'?String(display):number(display,digits);raw=String(display);
-    }else if(key==='DOLAnterior'){
-      value='AGUARDANDO DOL CHEIO';pendingClass=' pending';
-    }
+    const n=parseFloat(item?.value);
+    const available=Number.isFinite(n);
+    const valid=available&&(sourceValid(key,item,params,state)||previous);
+    const integerPoints=key==='DOLAnterior'||key==='USDComercial';
+    const raw=available?(integerPoints?String(Math.trunc(n)):n.toFixed(digits)):'';
+    const value=available?(integerPoints?raw:key==='DXY0855'?signed(n,digits,''):number(n,digits)):'INDISPONÍVEL';
     let badge='';
     const manual=String(item?.source||'').toLowerCase().includes('manual');
     if(manual)badge='<span class="pill b" style="font-size:8px;padding:1px 5px">MANUAL</span>';
@@ -599,15 +600,16 @@ function renderParams(params,state){
       ?'<span class="pill g" style="font-size:8px;padding:1px 5px">REAL 08:55</span>'
       :previous?'<span class="pill b" style="font-size:8px;padding:1px 5px">\u00daLTIMO PREG\u00c3O</span>'
       :'<span class="pill a" style="font-size:8px;padding:1px 5px">PENDENTE</span>';
-    if(key==='DOLAnterior'&&!manual&&!valid)badge='<span class="pill r" style="font-size:8px;padding:1px 5px">BLOQUEIA N\u00cdVEIS</span>';
+    if(key==='DOLAnterior'&&!available)badge='<span class="pill r" style="font-size:8px;padding:1px 5px">DOL PENDENTE</span>';
     if(key==='DOLAnterior'&&valid&&!manual)badge='<span class="pill g" style="font-size:8px;padding:1px 5px">FECHAMENTO D-1</span>';
+    if(available&&!valid)badge='<span class="pill a" style="font-size:8px;padding:1px 5px">REFERÊNCIA</span>';
     let source=previous?(params.dxyAnteriorFonte||item?.source):item?.source;
     if(key==='DXY0855'&&source){
       const m=source.match(/^Biquote DXY \(Broker 1\) M5 ([^;]+) close=([0-9.]+); Yahoo DX-Y\.NYB same candle=([0-9.]+) (.*)$/);
       if(m)source=`Yahoo DX-Y.NYB M5 ${m[1]} close=${m[3]}; Biquote DXY same candle=${m[2]} ${m[4]}`;
     }
-    return `<div class="param" title="${escapeHtml(source||'fonte ainda não validada')}"><button class="copy" data-copy="${escapeHtml(raw)}" title="Copiar ${key}" ${valid?'':'disabled'}><svg class="ic"><use href="#i-copy"/></svg></button>
-      <div class="p-idx">${i+1}</div><div class="p-nm">${key} ${badge}</div><div class="p-vl${pendingClass}">${value}${valid?` <small>${unit}</small>`:''}</div>
+    return `<div class="param" title="${escapeHtml(source||'fonte ainda não validada')}"><button class="copy-value" data-copy="${escapeHtml(raw)}" aria-label="Copiar ${key}" ${available?'':'disabled'}><svg class="ic"><use href="#i-copy"/></svg>Copiar</button>
+      <div class="p-idx">${i+1}</div><div class="p-nm">${key} ${badge}</div><div class="p-vl${available?'':' pending'}">${value}${available?` <small>${unit}</small>`:''}</div>
       <div class="p-src">${escapeHtml(source||'fonte ainda n\u00e3o validada')}</div></div>`;
   }).join('');
   const checks=params.checks||[],notes=[];
@@ -620,9 +622,8 @@ function buildParamsClipboard(){
   const params=S.state?.params||{},items=params.items||[];
   const item=key=>items.find(value=>value.key===key);
   const get=key=>{
-    const value=item(key);if(value?.value===null||value?.value===undefined)return null;
-    if(key==='DXY0855'&&!params.dxyFinal&&params.dxyAnteriorData)return value.value;
-    return sourceValid(key,value,params,S.state)?value.value:null;
+    const value=parseFloat(item(key)?.value);
+    return Number.isFinite(value)?value:null;
   };
   const dol=get('DOLAnterior'),dxy=get('DXY0855'),di=get('TaxaDI'),usd=get('USDComercial'),days=get('DiasDI');
   const dxyText=dxy===null?'PENDENTE':params.dxyFinal?`${signed(dxy,2)} \u00b7 final 08:55`:`${signed(dxy,2)} \u00b7 \u00faltimo preg\u00e3o ${params.dxyAnteriorData||'D-1'} \u00b7 PROVIS\u00d3RIO`;
@@ -633,7 +634,7 @@ function buildParamsClipboard(){
     `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':String(Math.trunc(dol))+' pontos'}`,
     `DXY0855: ${dxyText}`,
     `TaxaDI: ${di===null?'PENDENTE':number(di,3)+'% a.a.'}`,
-    `USDComercial: ${usd===null?'PENDENTE':String(Math.round(usd))+' pontos'}`,
+    `USDComercial: ${usd===null?'PENDENTE':String(Math.trunc(usd))+' pontos'}`,
     `DiasDI: ${days===null?'PENDENTE':number(days,0)+' preg\u00f5es'}`,
     'Ajuste F10: \u00b124 pontos',
     `N\u00edveis Frajola: ${S.state?.levels?(S.state.levels.provisorio?'PROVIS\u00d3RIOS':'FINAIS'):'BLOQUEADOS at\u00e9 validar DOL cheio'}`
@@ -851,7 +852,7 @@ function aggregateCandles(tf){
 }
 const CH=S.chart;
 function chartFormatTime(value){
-  if(S.tf==='1d')return chartFormatDate(value);
+  if(S.tf==='1d'||CH.showUsdBrl)return chartFormatDate(value);
   const stamp=typeof value==='number'?value:Date.UTC(value.year,value.month-1,value.day)/1000;
   return new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(stamp*1000));
 }
@@ -862,27 +863,7 @@ function chartFormatDate(value){
 function chartLegend(c){
   if(!c){$('#chartLegend').textContent='-';return;}
   const delta=c.close-c.open,pct=c.open?(delta/c.open)*100:0;
-  $('#chartLegend').textContent=`${chartFormatDate(c.time)}${S.tf==='1d'?'':' '+chartFormatTime(c.time)} | A ${number(c.open,1)} | M ${number(c.high,1)} | m ${number(c.low,1)} | F ${number(c.close,1)} | ${signed(delta,1,'')} (${signed(pct,2)})`;
-}
-function chartLevelLines(state,estimated){
-  if(!CH.chart||!CH.series)return;
-  CH.priceLines.forEach(line=>CH.series.removePriceLine(line));CH.priceLines=[];
-  if(!estimated||!state.levels)return;
-  const levels=state.levels||{},ext=state.extremos?.levels||{},vtc=state.vtc?.levels||{};
-  const provisional=levels.provisorio===true,suffix=provisional?' ? PROV.':'';
-  const add=(value,color,title,style=LightweightCharts.LineStyle.Dashed)=>{
-    const price=Number(value);if(value===null||value===undefined||!Number.isFinite(price))return false;
-    CH.priceLines.push(CH.series.createPriceLine({price,color,lineWidth:2,lineStyle:style,axisLabelVisible:true,title,axisLabelColor:color,axisLabelTextColor:'#03111A'}));
-    return true;
-  };
-  let operationalCount=0;
-  operationalCount+=Number(add(levels.maxima,'#F16B70','MAXDOL'+suffix));
-  operationalCount+=Number(add(levels.abertura,'#F2CC48','ABERTURADOL'+suffix));
-  operationalCount+=Number(add(levels.precoJusto,'#31D99F','PRE\u00c7O JUSTO'+suffix));
-  operationalCount+=Number(add(levels.minima,'#31D99F','MINDOL'+suffix));
-  const host=$('#chartContainer');
-  if(host){host.dataset.levelsState=provisional?'provisional':'final';host.dataset.operationalLevels=String(operationalCount);}
-  // The cockpit chart mirrors the four primary levels; auxiliary extremes and VTC remain in their own panels.
+  $('#chartLegend').textContent=`${chartFormatDate(c.time)}${S.tf==='1d'||CH.showUsdBrl?'':' '+chartFormatTime(c.time)} | A ${number(c.open,1)} | M ${number(c.high,1)} | m ${number(c.low,1)} | F ${number(c.close,1)} | Desde a abertura: ${signed(delta,1,' pts')} (${signed(pct,2)})`;
 }
 function chartCreate(){
   const host=$('#chartContainer');if(!host||!window.LightweightCharts)throw new Error('TradingView Lightweight Charts indisponível');
@@ -912,6 +893,13 @@ function chartCreate(){
   $('#chartPrev').addEventListener('click',()=>{CH.historyOffset+=20;updateChart(S.state);});
   $('#chartNext').addEventListener('click',()=>{CH.historyOffset=Math.max(0,CH.historyOffset-20);updateChart(S.state);});
   $('#chartReference').addEventListener('click',()=>{CH.showUsdBrl=!CH.showUsdBrl;CH.historyOffset=0;updateChart(S.state);});
+  $('#tfBtns').addEventListener('click',event=>{
+    const button=event.target.closest('[data-tf]');
+    if(!button||!S.state||CH.showUsdBrl)return;
+    S.tf=button.dataset.tf;
+    CH.historyOffset=0;
+    updateChart(S.state);
+  });
 }
 function chartZoom(factor){
   if(!CH.chart)return;const scale=CH.chart.timeScale(),range=scale.getVisibleLogicalRange();
@@ -932,15 +920,25 @@ function chartSetData(data,fit=false){
   if(CH.lastCandle)chartLegend(CH.lastCandle);else chartLegend(null);
 }
 function initChart(){
-  CH.priceLines=[];CH.dataCount=0;CH.chart=null;CH.series=null;CH.lastCandle=null;
+  CH.dataCount=0;CH.chart=null;CH.series=null;CH.lastCandle=null;
   chartCreate();
 }
 function updateChart(state){
   const chart=state.chart||{};
-  const reference=chart.reference||{},showingReference=CH.showUsdBrl===true&&!!reference.candles?.length;
-  const all=showingReference?reference.candles:(chart.candles||[]);
+  const reference=chart.reference||{},showingReference=CH.showUsdBrl===true;
+  const daily=S.tf==='1d';
+  for(const button of $$('#tfBtns [data-tf]')){
+    const active=button.dataset.tf===(showingReference?'1d':S.tf);
+    button.classList.toggle('active',active);
+    button.setAttribute('aria-pressed',String(active));
+    button.disabled=showingReference&&button.dataset.tf!=='1d';
+    button.title=button.disabled?'A comparação USDBRLUSDT está disponível em 1D.':'';
+  }
+  const intraday=chart.intraday||{};
+  const all=(showingReference?reference.candles:daily?chart.candles:intraday.candles)||[];
+  const size=daily||showingReference?20:all.length;
   const sliceEnd=Math.max(0,all.length-CH.historyOffset);
-  const shown=all.slice(Math.max(0,sliceEnd-20),sliceEnd);
+  const shown=all.slice(Math.max(0,sliceEnd-size),sliceEnd);
   const session=shown.at(-1)?.date||chart.expectedSession||'—';
   $('#chartTitle').textContent=showingReference?'USD/BRL':'WDO \u00b7 '+(chart.symbol||'WDOF27').replace(/^WDO/,'')+' (Mini-D\u00f3lar)';
   $('#chartStatus').textContent=showingReference?'REFERÊNCIA 24/7':chart.status==='closed'?'PREGÃO FECHADO':chart.status==='delayed'?'ÚLTIMO WDO DISPONÍVEL':'WDO AGUARDANDO BRAPI';
@@ -949,18 +947,26 @@ function updateChart(state){
   $('#chartSourceNote').textContent=showingReference
     ?`${reference.source} · ${reference.symbol} · US$ / R$ · referência separada do WDO B3.`
     :`${candleSource} · ${chart.symbol||'WDO'} · ${lastShown?.date||'aguardando OHLC completo'} · ${chart.status==='closed'?'fechamento do último pregão':chart.status==='delayed'?'último fechamento atrasado':'fechamento não confirmado'}.`;
-  $('#chartReference').hidden=!reference.candles?.length;
+  $('#chartReference').hidden=!showingReference&&!reference.candles?.length;
   $('#chartReference').textContent=showingReference?'Mostrar WDO B3':'Comparar USDBRLUSDT';
-  $('#chartPrev').disabled=!CH.chart||sliceEnd<=20;
+  if(!daily&&!showingReference){
+    $('#chartStatus').textContent=shown.length?'WDO INTRADIÁRIO':'SEM VELAS INTRADIÁRIAS';
+    $('#chartSourceNote').textContent=shown.length
+      ? `${intraday.source} · ${intraday.symbol} · ${intraday.session}`
+      : 'A fonte ainda não retornou velas por minuto deste contrato. Selecione 1D para ver os fechamentos.';
+  }
+  $('#chartPrev').disabled=!CH.chart||sliceEnd<=size;
   $('#chartNext').disabled=!CH.chart||CH.historyOffset===0;
   $('#chartEmpty').hidden=!!CH.chart&&shown.length>0;
+  $('#chartEmpty').textContent=daily||showingReference?'Sem velas disponíveis.':'Aguardando velas reais de WDO. Histórico diário disponível em 1D.';
   if(!CH.chart)return;
   S.candles=shown.map(c=>({t:c.time,o:c.open,h:c.high,l:c.low,c:c.close}));
-  const seriesKey=`${session}|${showingReference}|${CH.historyOffset}`;
+  CH.sessionStart=intraday.sessionStart;
+  CH.chart.timeScale().applyOptions({timeVisible:!daily&&!showingReference});
+  const seriesKey=`${session}|${S.tf}|${showingReference}|${CH.historyOffset}`;
   const changed=CH.seriesKey!==seriesKey;
   CH.seriesKey=seriesKey;
-  chartSetData(aggregateCandles(S.tf),changed);
-  chartLevelLines(state,!showingReference);
+  chartSetData(aggregateCandles(showingReference?'1d':S.tf),changed);
 }
 function renderState(state,initial=false){
   S.state=state;
@@ -1114,6 +1120,13 @@ function setupInteractions(){
   const cockpitButton=$('#btnCockpit');
   const cockpitSupported=()=>window.matchMedia('(min-width:1600px) and (min-height:850px)').matches;
   if(cockpitSupported())document.body.classList.add('cockpit');
+  const requestedSection=document.getElementById(location.hash.slice(1));
+  if(requestedSection&&getComputedStyle(requestedSection).display==='none'){
+    document.body.classList.remove('cockpit');
+    cockpitButton?.setAttribute('aria-pressed','false');
+    if(cockpitButton)cockpitButton.textContent='Completo';
+    requestAnimationFrame(()=>requestedSection.scrollIntoView({block:'start'}));
+  }
   if(cockpitButton)cockpitButton.addEventListener('click',()=>{
     if(!cockpitSupported()){toast('info','Cockpit Full HD','O modo compacto fica disponível em monitores Full HD.');return;}
     const active=document.body.classList.toggle('cockpit');

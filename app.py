@@ -1145,6 +1145,7 @@ def buscar_dxy_proxy():
 
 PARAMS_FILE = DATA_DIR / "params_frozen.json"
 _DOL_TENTATIVA = [0.0]
+_BASE_RETRY_AT = [0.0]
 _EXTREMOS_TENTATIVA = [0.0]
 
 
@@ -1361,7 +1362,7 @@ def atualizar_params_agendados():
         changed = True
         store["base"] = base
     needs_dol = base_values.get("DOLAnterior") is None
-    needs_expiry = bool(BRAPI.api_key) and not dol_contract.get("expirationDate")
+    needs_expiry = not manual_days and base_values.get("DiasDI") is None and not dol_contract.get("expirationDate")
     if needs_dol or needs_expiry:
         if base_recoletada:
             _DOL_TENTATIVA[0] = time.time()
@@ -1371,8 +1372,9 @@ def atualizar_params_agendados():
             dia_referencia = date.fromisoformat(referencia_iso)
             dol, fonte_dol, contrato = buscar_dolar_futuro(dia_referencia)
             if dol is not None and (needs_dol or contrato):
-                base_values["DOLAnterior"] = dol
-                base_sources["DOLAnterior"] = fonte_dol
+                if needs_dol:
+                    base_values["DOLAnterior"] = dol
+                    base_sources["DOLAnterior"] = fonte_dol
                 base["dolContract"] = contrato
                 if contrato and contrato.get("expirationDate"):
                     dias = calcular_dias_di(alvo, contrato["expirationDate"])
@@ -1393,6 +1395,24 @@ def atualizar_params_agendados():
                 print(f"[params] DOLAnterior atualizado: {dol:.1f} ({fonte_dol})", flush=True)
             else:
                 print("[params] DOL/expiração ainda indisponível; nova tentativa em 5 min", flush=True)
+
+    missing_di = base_values.get("TaxaDI") is None
+    missing_spot = base_values.get("USDComercial") is None
+    if base_recoletada:
+        _BASE_RETRY_AT[0] = time.monotonic()
+    elif (missing_di or missing_spot) and time.monotonic() - _BASE_RETRY_AT[0] >= 300:
+        _BASE_RETRY_AT[0] = time.monotonic()
+        if missing_di:
+            value, source = buscar_taxa_di()
+            if value is not None:
+                base_values["TaxaDI"], base_sources["TaxaDI"] = value, source
+                changed = True
+        if missing_spot:
+            day = date.fromisoformat(base["referencia"])
+            value, source = buscar_comercial_fechamento(day)
+            if value is not None:
+                base_values["USDComercial"], base_sources["USDComercial"] = value, source
+                changed = True
 
     dxy = store.get("dxy") or {}
     dxy_source = dxy.get("source") or ""
@@ -1458,6 +1478,7 @@ def compute_levels(params):
     dias = values.get("DiasDI")
     if dol is None or taxa is None or comercial is None or dias is None:
         return None
+    dol, comercial = int(dol), int(comercial)
     taxa_over = ((taxa + 1) ** (1.0 / DIAS_UTEIS_ANO) - 1) * dias
     preco_justo = comercial * (1 + taxa_over / 100)
     abertura = maxima = minima = None
@@ -1471,7 +1492,7 @@ def compute_levels(params):
         "precoJusto": round(preco_justo, 1),
         "maxima": round(maxima, 1) if maxima is not None else None,
         "minima": round(minima, 1) if minima is not None else None,
-        "taxaOver": round(taxa_over, 4),
+        "taxaOver": round(taxa_over, 8),
         "ajusteF10": AJUSTE_F10,
         "diasUteisAno": DIAS_UTEIS_ANO,
         "aguardandoDxy": dxy is None,
@@ -1872,6 +1893,45 @@ def chart_loop():
         except Exception as exc:
             print(f"[chart] {type(exc).__name__}: {exc}", flush=True)
         time.sleep(delay)
+
+
+def wdo_minute_loop():
+    """Collect closed one-minute bars only for the selected WDO contract."""
+    cached = read_market_reference("wdo_minute")
+    while True:
+        now = datetime.now(BRT)
+        day, market_open = wdo_session(now)
+        symbol = _simbolo_wdo_vigente(day)
+        start, closes = wdo_hours(day)
+        end = min(closes, now.replace(second=0, microsecond=0))
+        if cached.get("session") != day.isoformat() or cached.get("symbol") != symbol:
+            cached = {"session": day.isoformat(), "symbol": symbol,
+                      "sessionStart": int(start.timestamp()), "source": "Biquote · WDO", "candles": []}
+        try:
+            previous = cached["candles"]
+            since = datetime.fromtimestamp(previous[-1]["time"], BRT) + timedelta(minutes=1) if previous else start
+            bars = {row["time"]: row for row in previous}
+            while since < end:
+                until = min(since + timedelta(minutes=285), end)
+                for bar in _biquote_bars(symbol, "1m", since, until, limit=300):
+                    try:
+                        stamp = int(datetime.fromisoformat(bar["openTime"].replace("Z", "+00:00")).timestamp())
+                        o, h, low, c = (float(bar[key]) for key in ("open", "high", "low", "close"))
+                        if (bar.get("isOpen") is False and float(bar.get("tickVolume", 0)) > 0
+                                and stamp % 60 == 0 and since.timestamp() <= stamp < until.timestamp()
+                                and 3000 < low <= min(o, c) <= max(o, c) <= h < 9000):
+                            bars[stamp] = {"time": stamp, "open": o, "high": h, "low": low, "close": c}
+                    except (TypeError, ValueError, KeyError):
+                        continue
+                since = until
+            if len(bars) > len(previous):
+                cached = {**cached, "candles": [bars[stamp] for stamp in sorted(bars)]}
+                save_market_reference("wdo_minute", cached)
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            print(f"[wdo m1] {type(exc).__name__}", flush=True)
+        with LOCK:
+            STATE["wdoMinute"] = cached
+        time.sleep(45 if market_open else 300)
 
 
 def chart_status(chart, now):
@@ -3677,6 +3737,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             chart_open = wdo_session(now)[1]
             snapshot["chart"]["marketOpen"] = chart_open
+            snapshot["chart"]["intraday"] = snapshot.pop("wdoMinute", None)
             candles = snapshot["chart"].get("candles") or []
             last_close = candles[-1].get("close") if candles else None
             if last_close is not None:
@@ -3900,7 +3961,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    for target in (collector_loop, params_loop, calendar_loop, price_loop, wdo_daily_loop):
+    for target in (collector_loop, params_loop, calendar_loop, price_loop, wdo_daily_loop, wdo_minute_loop):
         threading.Thread(target=target, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"Charral rodando na porta {PORT}", flush=True)
