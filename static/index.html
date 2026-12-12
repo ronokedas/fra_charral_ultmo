@@ -330,9 +330,10 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   body.cockpit #grafico{grid-column:1 / span 8;grid-row:2;height:350px}
   body.cockpit #niveis{grid-column:9 / span 4;grid-row:2;height:350px}
   body.cockpit #confluencias{grid-column:1 / span 5;grid-row:3;height:230px;overflow:auto}
-  body.cockpit #par{grid-column:6 / span 4;grid-row:3;height:230px}
+  body.cockpit #par{grid-column:6 / span 3;grid-row:3;height:230px}
+  body.cockpit #resumo{display:block;grid-column:9 / span 4;grid-row:3;height:230px;overflow:hidden}
   body.cockpit #extremos,body.cockpit #vtc,body.cockpit #parametros,body.cockpit #panorama,
-  body.cockpit #jurosbr,body.cockpit #resumo,body.cockpit #agendaCard,body.cockpit #configuracoes{display:none}
+  body.cockpit #jurosbr,body.cockpit #agendaCard,body.cockpit #configuracoes{display:none}
   body.cockpit #grafico .chart-wrap{height:260px}
   body.cockpit #biasCard .gauge-wrap{width:205px;margin-top:-4px}
   body.cockpit #biasCard .gauge-center{margin-top:-28px}
@@ -344,6 +345,9 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
   body.cockpit #niveis .level-status{padding:7px;font-size:10px}
   body.cockpit #par .par-tile{padding:8px}
   body.cockpit #par .note{font-size:10px}
+  body.cockpit #resumo #resumoText{font-size:12px;line-height:1.45;max-height:92px;overflow:hidden}
+  body.cockpit #resumo .resumo-actions{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+  body.cockpit #resumo .resumo-actions .btn{min-height:30px;padding:6px 9px;font-size:10px}
 }
 @media (min-width:1600px) and (min-height:850px){
   body:not(.cockpit) #btnCockpit{color:var(--amber);border-color:rgba(255,176,32,.45)}
