@@ -69,7 +69,7 @@ const S = {
   alerts:[], unread:0, seenTouches:new Set(), approachArmed:new Map(),
   newsSent:new Set(), previousPrice:null, pollBusy:false, configBusy:false,
   macroAlert:{direction:null,count:0,lastSnapshot:null,activeDirection:null},
-  candles:[], tf:'1', chart:{chart:null,series:null,dataCount:0,lastCandle:null,visibleRange:null,historyOffset:0}
+  tf:'1'
 };
 const nowMs = () => S.serverMs===null ? null : S.serverMs+(performance.now()-S.serverPerf);
 const setConnection = state => {
@@ -838,101 +838,14 @@ function checkLevels(state){
     }
   }
 }
-function aggregateCandles(tf){
-  const source=S.candles;if(!source.length)return [];
-  if(tf==='1d')return source;
-  const minutes=parseFloat(tf),map=new Map();
-  const open=CH.sessionStart;
-  for(const c of source){
-    const bucket=open+Math.floor((c.t-open)/(minutes*60))*(minutes*60),old=map.get(bucket);
-    if(!old)map.set(bucket,{t:bucket,o:c.o,h:c.h,l:c.l,c:c.c});
-    else{old.h=Math.max(old.h,c.h);old.l=Math.min(old.l,c.l);old.c=c.c;}
-  }
-  return Array.from(map.values()).sort((a,b)=>a.t-b.t);
-}
-const CH=S.chart;
-function chartFormatTime(value){
-  if(CH.displayedDaily)return chartFormatDate(value);
-  const stamp=typeof value==='number'?value:Date.UTC(value.year,value.month-1,value.day)/1000;
-  return new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(stamp*1000));
-}
-function chartFormatDate(value){
-  const stamp=typeof value==='number'?value:Date.UTC(value.year,value.month-1,value.day)/1000;
-  return new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'2-digit'}).format(new Date(stamp*1000));
-}
-function chartLegend(c){
-  if(!c){$('#chartLegend').textContent='-';return;}
-  const delta=c.close-c.open,pct=c.open?(delta/c.open)*100:0;
-  const fallback=CH.dailyFallback?`${S.tf==='60'?'H1':'M'+S.tf} indisponível · exibindo 1D | `:'';
-  $('#chartLegend').textContent=`${fallback}${chartFormatDate(c.time)}${CH.displayedDaily?'':' '+chartFormatTime(c.time)} | A ${number(c.open,1)} | M ${number(c.high,1)} | m ${number(c.low,1)} | F ${number(c.close,1)} | Desde a abertura: ${signed(delta,1,' pts')} (${signed(pct,2)})`;
-}
-function chartCreate(){
-  const host=$('#chartContainer');if(!host||!window.LightweightCharts)throw new Error('TradingView Lightweight Charts indisponível');
-  CH.chart=LightweightCharts.createChart(host,{
-    autoSize:true,
-    layout:{background:{type:LightweightCharts.ColorType.Solid,color:'#07111A'},textColor:'#8FA6B2',fontFamily:'"IBM Plex Mono",monospace',fontSize:10,attributionLogo:true},
-    grid:{vertLines:{color:'rgba(94,234,212,.055)'},horzLines:{color:'rgba(94,234,212,.075)'}},
-    crosshair:{mode:LightweightCharts.CrosshairMode.Normal,vertLine:{color:'rgba(233,244,244,.38)',width:1,style:LightweightCharts.LineStyle.Dashed,labelBackgroundColor:'#15303A'},horzLine:{color:'rgba(233,244,244,.38)',width:1,style:LightweightCharts.LineStyle.Dashed,labelBackgroundColor:'#15303A'}},
-    rightPriceScale:{visible:true,borderColor:'#243744',autoScale:true,scaleMargins:{top:.08,bottom:.12},entireTextOnly:false},
-    timeScale:{borderColor:'#243744',timeVisible:S.tf!=='1d',secondsVisible:false,rightOffset:8,barSpacing:8,minBarSpacing:2,maxBarSpacing:36,lockVisibleTimeRangeOnResize:true,tickMarkFormatter:chartFormatTime},
-    localization:{locale:'pt-BR',timeFormatter:chartFormatTime,priceFormatter:value=>number(value,1)},
-    handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:false},
-    handleScale:{axisPressedMouseMove:{time:true,price:true},axisDoubleClickReset:{time:true,price:true},mouseWheel:true,pinch:true},
-    kineticScroll:{mouse:true,touch:true}
-  });
-  CH.series=CH.chart.addSeries(LightweightCharts.CandlestickSeries,{
-    upColor:'#3ADF7C',downColor:'#FF5C6C',borderUpColor:'#3ADF7C',borderDownColor:'#FF5C6C',wickUpColor:'#3ADF7C',wickDownColor:'#FF5C6C',
-    borderVisible:true,wickVisible:true,priceLineVisible:false,lastValueVisible:false,priceFormat:{type:'price',precision:1,minMove:.5}
-  });
-  CH.priceLines=[];
-  CH.chart.subscribeCrosshairMove(param=>{
-    if(!param||param.time===undefined){chartLegend(CH.lastCandle);return;}
-    const candle=param.seriesData.get(CH.series);chartLegend(candle||CH.lastCandle);
-  });
-  CH.chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{CH.visibleRange=range;});
-  $('#chartFit').addEventListener('click',()=>{CH.historyOffset=0;updateChart(S.state);});
-  $('#chartPrev').addEventListener('click',()=>{CH.historyOffset+=20;updateChart(S.state);});
-  $('#chartNext').addEventListener('click',()=>{CH.historyOffset=Math.max(0,CH.historyOffset-20);updateChart(S.state);});
-  $('#chartReference').addEventListener('click',()=>{CH.showUsdBrl=!CH.showUsdBrl;CH.historyOffset=0;updateChart(S.state);});
-  $('#tfBtns').addEventListener('click',event=>{
-    const button=event.target.closest('[data-tf]');
-    if(!button||!S.state||CH.showUsdBrl)return;
-    S.tf=button.dataset.tf;
-    CH.historyOffset=0;
-    updateChart(S.state);
-  });
-}
-function chartZoom(factor){
-  if(!CH.chart)return;const scale=CH.chart.timeScale(),range=scale.getVisibleLogicalRange();
-  if(!range)return;const center=(range.from+range.to)/2,half=Math.max(2,(range.to-range.from)*factor/2);
-  scale.setVisibleLogicalRange({from:center-half,to:center+half});
-}
-function chartSetData(data,fit=false){
-  if(!CH.chart||!CH.series)return;
-  const oldCount=CH.dataCount,range=CH.chart.timeScale().getVisibleLogicalRange();
-  const mapped=data.map(c=>({time:c.t,open:c.o,high:c.h,low:c.l,close:c.c}));
-  CH.series.setData(mapped);CH.dataCount=mapped.length;CH.lastCandle=mapped[mapped.length-1]||null;
-  if(fit||!range){CH.chart.timeScale().fitContent();}
-  else{
-    const delta=CH.dataCount-oldCount,atRight=range.to>=oldCount-3;
-    const shift=atRight?delta:0;
-    CH.chart.timeScale().setVisibleLogicalRange({from:range.from+shift,to:range.to+shift});
-  }
-  if(CH.lastCandle)chartLegend(CH.lastCandle);else chartLegend(null);
-}
-function initChart(){
-  CH.dataCount=0;CH.chart=null;CH.series=null;CH.lastCandle=null;
-  chartCreate();
-}
 const WDO_CONTINUOUS = 'BMFBOVESPA:WDO1!';
-function updateTradingView(symbol,interval){
+function updateTradingView(interval){
+  const symbol=WDO_CONTINUOUS;
   const host=$('#chartTradingView');
-  const key=symbol?`${symbol}/${interval}`:'';
-  host.hidden=!key;
+  const key=interval;
   if(host.dataset.chartKey===key)return;
   host.dataset.chartKey=key;
   host.replaceChildren();
-  if(!key)return;
   const container=document.createElement('div');
   container.className='tradingview-widget-container';
   const widget=document.createElement('div');
@@ -955,81 +868,33 @@ function updateTradingView(symbol,interval){
   });
   script.addEventListener('error',()=>{
     if(host.dataset.chartKey!==key)return;
-    CH.failedTradingViewKey=key;
-    updateChart(S.state);
+    delete host.dataset.chartKey;
+    widget.textContent='Não foi possível carregar o WDO1!. Selecione o intervalo para tentar novamente.';
   });
   container.append(widget,credit,script);
   host.append(container);
 }
-function updateChart(state){
-  const chart=state.chart||{};
-  const reference=chart.reference||{},showingReference=CH.showUsdBrl===true;
-  const daily=S.tf==='1d';
-  const intraday=chart.intraday||{};
-  const tvInterval=daily?'D':S.tf;
-  const tvSymbol=!showingReference&&CH.failedTradingViewKey!==`${WDO_CONTINUOUS}/${tvInterval}`
-    ?WDO_CONTINUOUS:null;
-  const dailyFallback=!showingReference&&!daily&&!tvSymbol&&!intraday.candles?.length&&!!chart.candles?.length;
-  if(CH.dailyFallback!==dailyFallback)CH.historyOffset=0;
-  CH.dailyFallback=dailyFallback;
-  CH.displayedDaily=showingReference||daily||CH.dailyFallback;
+function updateChart(){
+  const interval=S.tf==='1d'?'D':S.tf;
   for(const button of $$('#tfBtns [data-tf]')){
-    const active=button.dataset.tf===(showingReference?'1d':S.tf);
+    const active=button.dataset.tf===S.tf;
     button.classList.toggle('active',active);
     button.setAttribute('aria-pressed',String(active));
-    button.disabled=showingReference&&button.dataset.tf!=='1d';
-    button.title=button.disabled?'A comparação USDBRLUSDT está disponível em 1D.':'';
   }
-  const all=(showingReference?reference.candles:CH.displayedDaily?chart.candles:intraday.candles)||[];
-  const size=CH.displayedDaily?20:all.length;
-  const sliceEnd=Math.max(0,all.length-CH.historyOffset);
-  const shown=all.slice(Math.max(0,sliceEnd-size),sliceEnd);
-  const session=shown.at(-1)?.date||chart.expectedSession||'—';
-  $('#chartTitle').textContent=showingReference?'USD/BRL':'WDO \u00b7 '+(chart.symbol||'WDOF27').replace(/^WDO/,'')+' (Mini-D\u00f3lar)';
-  $('#chartStatus').textContent=showingReference?'REFERÊNCIA 24/7':chart.status==='closed'?'PREGÃO FECHADO':chart.status==='delayed'?'ÚLTIMO WDO DISPONÍVEL':'WDO AGUARDANDO BRAPI';
-  $('#chartStatus').className='pill '+(showingReference?'a':chart.status==='closed'?'b':chart.status==='delayed'?'a':'r');
-  const lastShown=shown.at(-1),candleSource=lastShown?.source||chart.source||'fonte não informada';
-  $('#chartSourceNote').textContent=showingReference
-    ?`${reference.source} · ${reference.symbol} · US$ / R$ · referência separada do WDO B3.`
-    :`${candleSource} · ${chart.symbol||'WDO'} · ${lastShown?.date||'aguardando OHLC completo'} · ${chart.status==='closed'?'fechamento do último pregão':chart.status==='delayed'?'último fechamento atrasado':'fechamento não confirmado'}.`;
-  $('#chartReference').hidden=!showingReference&&!reference.candles?.length;
-  $('#chartReference').textContent=showingReference?'Mostrar WDO B3':'Comparar USDBRLUSDT';
-  updateTradingView(tvSymbol,tvInterval);
-  if(tvSymbol){
-    const interval=daily?'1D':S.tf==='60'?'H1':'M'+S.tf;
-    const detail=`${interval} · WDO1! contínuo · TradingView/B3 · dados com atraso de 15 min`;
-    $('#chartTitle').textContent='WDO1! · Mini-Dólar';
-    $('#chartStatus').textContent='B3 · ATRASO DE 15 MIN';
-    $('#chartSourceNote').textContent=detail;
-    $('#chartLegend').textContent=detail;
-    $('#chartPrev').disabled=true;
-    $('#chartFit').disabled=true;
-    $('#chartNext').disabled=true;
-    $('#chartEmpty').hidden=true;
-    return;
-  }
-  $('#chartFit').disabled=!CH.chart;
-  if(CH.dailyFallback){
-    $('#chartStatus').textContent='EXIBINDO 1D';
-    $('#chartSourceNote').textContent='A fonte ainda não retornou velas intradiárias. Exibindo o histórico diário do WDO.';
-  }else if(!daily&&!showingReference){
-    $('#chartStatus').textContent=shown.length?'WDO INTRADIÁRIO':'SEM VELAS INTRADIÁRIAS';
-    $('#chartSourceNote').textContent=shown.length
-      ? `${intraday.source} · ${intraday.symbol} · ${intraday.session}`
-      : 'A fonte ainda não retornou velas por minuto deste contrato. Selecione 1D para ver os fechamentos.';
-  }
-  $('#chartPrev').disabled=!CH.chart||sliceEnd<=size;
-  $('#chartNext').disabled=!CH.chart||CH.historyOffset===0;
-  $('#chartEmpty').hidden=!!CH.chart&&shown.length>0;
-  $('#chartEmpty').textContent=daily||showingReference?'Sem velas disponíveis.':'Aguardando velas reais de WDO. Histórico diário disponível em 1D.';
-  if(!CH.chart)return;
-  S.candles=shown.map(c=>({t:c.time,o:c.open,h:c.high,l:c.low,c:c.close}));
-  CH.sessionStart=intraday.sessionStart;
-  CH.chart.timeScale().applyOptions({timeVisible:!CH.displayedDaily});
-  const seriesKey=`${session}|${S.tf}|${CH.displayedDaily}|${showingReference}|${CH.historyOffset}`;
-  const changed=CH.seriesKey!==seriesKey;
-  CH.seriesKey=seriesKey;
-  chartSetData(aggregateCandles(CH.displayedDaily?'1d':S.tf),changed);
+  const label=$('#tfBtns [aria-pressed="true"]').textContent;
+  const detail=`${label} · WDO1! contínuo · TradingView/B3 · atraso de 15 min`;
+  $('#chartSourceNote').textContent=detail;
+  $('#chartLegend').textContent=detail;
+  updateTradingView(interval);
+}
+function initChart(){
+  $('#tfBtns').addEventListener('click',event=>{
+    const button=event.target.closest('[data-tf]');
+    if(!button)return;
+    S.tf=button.dataset.tf;
+    updateChart();
+  });
+  updateChart();
 }
 function renderState(state,initial=false){
   S.state=state;
@@ -1037,7 +902,7 @@ function renderState(state,initial=false){
   renderClock();renderHeader(state);renderBias(state.bias,state.agenda,state);renderPar(state.bias);
   renderPanorama(state);renderPrice(state);renderLevels(state);renderExtremosVtc(state);
   renderParams(state.params,state);renderSummary(state.preOpen,state);renderAgenda(state);renderTicker(state);
-  renderTouches(state.touches,initial);checkLevels(state);updateChart(state);
+  renderTouches(state.touches,initial);checkLevels(state);
   $('#footUpdated').textContent=state.updatedAt||'—';
 }
 async function pollState(initial=false){
@@ -1321,11 +1186,7 @@ function tick(){
 }
 async function boot(){
   setupInteractions();setupScroll();renderAlerts();
-  try{initChart();}catch(error){
-    CH.chart=null;
-    $('#chartEmpty').textContent='O componente do gráfico está indisponível.';
-    console.error(error);
-  }
+  initChart();
   $('#alertBadge').textContent='';$('#scoreVal').textContent='—';$('#estPrice').textContent='—';
   await pollState(true);window.setInterval(()=>pollState(false),5000);window.setInterval(tick,1000);renderClock();
 }

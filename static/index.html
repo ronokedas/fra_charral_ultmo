@@ -476,7 +476,6 @@ label.lbl{display:block;font-family:var(--fm);font-size:10px;letter-spacing:.14e
 @media (min-width:1600px) and (min-height:850px){
   body:not(.cockpit) #btnCockpit{color:var(--amber);border-color:rgba(255,176,32,.45)}
 }
-#chartContainer{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y}
 #chartTradingView{position:absolute;inset:0;background:var(--deep)}
 #chartTradingView[hidden]{display:none}
 #chartTradingView .tradingview-widget-container{height:100%;width:100%}
@@ -947,8 +946,8 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
     <a href="#agendaCard" class="btn btn-sm" style="margin-top:12px;width:100%">Agenda completa <svg class="ic" style="width:13px;height:13px"><use href="#i-chev"/></svg></a>
   </section></div>
 <div class="cockpit-row cockpit-row-middle" aria-label="Grafico e niveis operacionais"><section class="card c8" id="grafico" aria-label="Gráfico intradiário">
-    <div class="kick"><svg class="ic"><use href="#i-chart"/></svg><span id="chartTitle">USD/BRL à vista</span><span class="spacer"></span><span class="pill a" id="chartStatus">AGUARDANDO</span></div>
-    <div class="chart-source-note" id="chartSourceNote" aria-live="polite">Aguardando velas de USD/BRL.</div>
+    <div class="kick"><svg class="ic"><use href="#i-chart"/></svg><span id="chartTitle">WDO1! · Mini-Dólar</span></div>
+    <div class="chart-source-note" id="chartSourceNote" aria-live="polite">Carregando WDO1!</div>
     <div class="chart-top">
       <div class="tfs" id="tfBtns" role="group" aria-label="Intervalo das velas">
         <button type="button" class="tf active" data-tf="1" aria-pressed="true">M1</button>
@@ -958,17 +957,9 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
         <button type="button" class="tf" data-tf="60" aria-pressed="false">H1</button>
         <button type="button" class="tf" data-tf="1d" aria-pressed="false">1D</button>
       </div>
-      <div class="chart-tools" role="group" aria-label="Controles do gráfico">
-        <button class="chart-tool chart-fit" id="chartReference" type="button" hidden>Comparar USDBRLUSDT</button>
-        <button class="chart-tool" id="chartPrev" type="button" title="Dia anterior" aria-label="Dia anterior">←</button>
-        <button class="chart-tool chart-fit" id="chartFit" type="button" title="Voltar para a última sessão" aria-label="Última sessão">Último pregão</button>
-        <button class="chart-tool" id="chartNext" type="button" title="Próximo dia" aria-label="Próximo dia">→</button>
-      </div>
     </div>
     <div class="chart-wrap">
-      <div id="chartContainer" role="img" aria-label="Gráfico interativo de velas intradiárias"></div>
-      <div id="chartTradingView" aria-label="Gráfico intradiário do WDO via TradingView" hidden></div>
-      <p id="chartEmpty">Sem velas disponíveis.</p>
+      <div id="chartTradingView" aria-label="Gráfico do WDO1! via TradingView"></div>
     </div>
     <p id="chartLegend">—</p>
     <p class="chart-hint">Velas do Mini Dólar (WDO) · selecione o intervalo.</p>
@@ -1213,7 +1204,6 @@ footer{margin-left:var(--side);padding:0 26px 30px;max-width:1760px}
 <div id="toasts" aria-live="polite"></div>
 <noscript><p style="padding:20px;text-align:center">Ative o JavaScript para usar a Central de Operações.</p></noscript>
 
-<script src="/lightweight-charts.js" defer></script>
 <script src="/charral-central-operacoes.js" defer></script>
 </body>
 </html>
