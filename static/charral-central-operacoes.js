@@ -924,12 +924,52 @@ function initChart(){
   CH.dataCount=0;CH.chart=null;CH.series=null;CH.lastCandle=null;
   chartCreate();
 }
+const WDO_CONTINUOUS = 'BMFBOVESPA:WDO1!';
+function updateTradingView(symbol,interval){
+  const host=$('#chartTradingView');
+  const key=symbol?`${symbol}/${interval}`:'';
+  host.hidden=!key;
+  if(host.dataset.chartKey===key)return;
+  host.dataset.chartKey=key;
+  host.replaceChildren();
+  if(!key)return;
+  const container=document.createElement('div');
+  container.className='tradingview-widget-container';
+  const widget=document.createElement('div');
+  widget.className='tradingview-widget-container__widget';
+  const credit=document.createElement('div');
+  credit.className='tradingview-widget-copyright';
+  const link=document.createElement('a');
+  link.href=`https://www.tradingview.com/symbols/${symbol.replace(':','-')}/`;
+  link.target='_blank';
+  link.rel='noopener noreferrer';
+  link.textContent='Dados e gráfico por TradingView';
+  credit.append(link);
+  const script=document.createElement('script');
+  script.src='https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+  script.async=true;
+  script.textContent=JSON.stringify({
+    autosize:true,symbol,interval,timezone:'America/Sao_Paulo',theme:'dark',style:'1',
+    locale:'br',allow_symbol_change:false,hide_top_toolbar:true,hide_side_toolbar:true,
+    hide_volume:true,save_image:false
+  });
+  script.addEventListener('error',()=>{
+    if(host.dataset.chartKey!==key)return;
+    CH.failedTradingViewKey=key;
+    updateChart(S.state);
+  });
+  container.append(widget,credit,script);
+  host.append(container);
+}
 function updateChart(state){
   const chart=state.chart||{};
   const reference=chart.reference||{},showingReference=CH.showUsdBrl===true;
   const daily=S.tf==='1d';
   const intraday=chart.intraday||{};
-  const dailyFallback=!showingReference&&!daily&&!intraday.candles?.length&&!!chart.candles?.length;
+  const tvInterval=daily?'D':S.tf;
+  const tvSymbol=!showingReference&&CH.failedTradingViewKey!==`${WDO_CONTINUOUS}/${tvInterval}`
+    ?WDO_CONTINUOUS:null;
+  const dailyFallback=!showingReference&&!daily&&!tvSymbol&&!intraday.candles?.length&&!!chart.candles?.length;
   if(CH.dailyFallback!==dailyFallback)CH.historyOffset=0;
   CH.dailyFallback=dailyFallback;
   CH.displayedDaily=showingReference||daily||CH.dailyFallback;
@@ -954,6 +994,21 @@ function updateChart(state){
     :`${candleSource} · ${chart.symbol||'WDO'} · ${lastShown?.date||'aguardando OHLC completo'} · ${chart.status==='closed'?'fechamento do último pregão':chart.status==='delayed'?'último fechamento atrasado':'fechamento não confirmado'}.`;
   $('#chartReference').hidden=!showingReference&&!reference.candles?.length;
   $('#chartReference').textContent=showingReference?'Mostrar WDO B3':'Comparar USDBRLUSDT';
+  updateTradingView(tvSymbol,tvInterval);
+  if(tvSymbol){
+    const interval=daily?'1D':S.tf==='60'?'H1':'M'+S.tf;
+    const detail=`${interval} · WDO1! contínuo · TradingView/B3 · dados com atraso de 15 min`;
+    $('#chartTitle').textContent='WDO1! · Mini-Dólar';
+    $('#chartStatus').textContent='B3 · ATRASO DE 15 MIN';
+    $('#chartSourceNote').textContent=detail;
+    $('#chartLegend').textContent=detail;
+    $('#chartPrev').disabled=true;
+    $('#chartFit').disabled=true;
+    $('#chartNext').disabled=true;
+    $('#chartEmpty').hidden=true;
+    return;
+  }
+  $('#chartFit').disabled=!CH.chart;
   if(CH.dailyFallback){
     $('#chartStatus').textContent='EXIBINDO 1D';
     $('#chartSourceNote').textContent='A fonte ainda não retornou velas intradiárias. Exibindo o histórico diário do WDO.';
