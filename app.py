@@ -146,6 +146,19 @@ def fetch_quotes():
     except Exception as e:
         print(f"[quotes] erro download: {e}", flush=True)
         return out
+    # Referencia = fechamento diario anterior (settlement), nao meia-noite NY.
+    daily_prev = {}
+    try:
+        daily = yf.download(tickers, period="7d", interval="1d", group_by="ticker",
+                            threads=True, progress=False, auto_adjust=False, timeout=15)
+        for ticker in tickers:
+            try:
+                closes = daily["Close"] if len(tickers)==1 else daily[ticker]["Close"]
+                vals=[float(v) for v in closes.dropna().values if float(v)!=0]
+                if len(vals)>=2: daily_prev[ticker]=vals[-2]
+            except Exception: pass
+    except Exception as e:
+        print(f"[quotes-daily] {e}", flush=True)
     for ticker in tickers:
         try:
             if len(tickers) == 1:
@@ -154,6 +167,7 @@ def fetch_quotes():
                 closes = data[ticker]["Close"]
             stats = _series_stats(closes)
             if stats:
+                if ticker in daily_prev: stats["prev"]=daily_prev[ticker]
                 out[ticker] = stats
         except Exception as e:
             print(f"[quotes] {ticker}: {e}", flush=True)
@@ -391,64 +405,42 @@ def compute_bias(quotes, now_brt, bcb_flag):
         for g, v in group_scores.items()
     ]
 
-    # Confluencia do video: EUR/USD (forca do euro) contra a fraqueza
-    # relativa de MXN e BRL. EUR/MXN e EUR/BRL tambem entram no score principal.
+    # Par original Rosano: Europa-bolsas (Euro Stoxx/DAX) x USD/MXN.
+    # Europa positiva + USD/MXN negativo = vender dolar; inverso = comprar.
+    # EUR/USD e contexto (57,6% do DXY, redundante), nao substitui Europa.
     by_name = {r["name"]: r for r in rows}
     euro_row, mxn_row = by_name.get("EUR/USD"), by_name.get("USD/MXN")
     eur_mxn_row, eur_brl_row = by_name.get("EUR/MXN"), by_name.get("EUR/BRL")
-    pair_components = []
-    global_components, emerging_components, emerging_labels = [], [], []
-    dxy_row = by_name.get("DXY")
-    if dxy_row and dxy_row["active"] and dxy_row["change"] is not None:
-        global_components.append(dxy_row["change"] / 0.35)
-    if euro_row and euro_row["active"] and euro_row["change"] is not None:
-        global_components.append(-euro_row["change"] / 0.40)
-    if mxn_row and mxn_row["active"] and mxn_row["change"] is not None:
-        emerging_components.append(mxn_row["change"] / 0.55)
-        emerging_labels.append("USD/MXN")
-    if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None:
-        emerging_components.append(eur_mxn_row["change"] / 0.70)
-        emerging_labels.append("EUR/MXN")
-    if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None:
-        emerging_components.append(eur_brl_row["change"] / 0.65)
-        emerging_labels.append("EUR/BRL")
-    pair_components = global_components + emerging_components
-    if len(global_components) >= 1 and len(emerging_components) >= 1:
-        # Diferencial: emergentes perdem for\u00e7a contra EUR mesmo quando o USD global enfraquece.
-        relative_pressure = (sum(emerging_components) / len(emerging_components)) - (sum(global_components) / len(global_components))
-        pair_score = round(math.tanh(relative_pressure / 1.2) * 100)
-        if pair_score >= 55: state, pair_label = "compradora", "CONFLU\u00caNCIA COMPRADORA FORTE"
-        elif pair_score >= 25: state, pair_label = "compradora", "CONFLU\u00caNCIA COMPRADORA"
-        elif pair_score <= -55: state, pair_label = "vendedora", "CONFLU\u00caNCIA VENDEDORA FORTE"
-        elif pair_score <= -25: state, pair_label = "vendedora", "CONFLU\u00caNCIA VENDEDORA"
-        else: state, pair_label = "neutra", "PAR SEM CONFLU\u00caNCIA FORTE"
-        euro_change = euro_row["change"] if euro_row and euro_row["active"] and euro_row["change"] is not None else None
-        mxn_change = mxn_row["change"] if mxn_row and mxn_row["active"] and mxn_row["change"] is not None else None
-        eur_mxn_change = eur_mxn_row["change"] if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None else None
-        eur_brl_change = eur_brl_row["change"] if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None else None
-        if pair_score >= 25:
-            drivers = ", ".join(emerging_labels)
-            explain = (f"Moedas emergentes perdem for\u00e7a relativa frente ao bloco USD/EUR. "
-                       f"S\u00e9ries frescas usadas: {drivers}; a leitura favorece press\u00e3o compradora no d\u00f3lar brasileiro. "
-                       "DXY fraco isoladamente n\u00e3o invalida essa conflu\u00eancia.")
-        elif pair_score <= -25:
-            explain = "Peso mexicano e/ou real ganham for\u00e7a relativa frente ao euro/d\u00f3lar: press\u00e3o vendedora no d\u00f3lar brasileiro."
-        else:
-            explain = "As moedas emergentes n\u00e3o mostram perda/ganho relativo suficientemente alinhado. N\u00e3o decidir apenas pelo DXY."
-        pair = {"europeChange": euro_change, "mxnChange": mxn_change,
-                "eurMxnChange": round(eur_mxn_change, 2) if eur_mxn_change is not None else None,
-                "eurBrlChange": round(eur_brl_change, 2) if eur_brl_change is not None else None,
-                "score": pair_score, "state": state, "label": pair_label, "explain": explain,
-                "europeActive": bool(euro_row and euro_row["active"]), "activeSignals": len(pair_components)}
+    europe_rows=[by_name.get(n) for n in ("Euro Stoxx","DAX")]
+    europe_active=[r for r in europe_rows if r and r["active"] and r["change"] is not None]
+    europe_change=round(sum(r["change"] for r in europe_active)/len(europe_active),2) if europe_active else None
+    mxn_change=mxn_row["change"] if mxn_row and mxn_row["active"] and mxn_row["change"] is not None else None
+    eur_change=euro_row["change"] if euro_row and euro_row["active"] and euro_row["change"] is not None else None
+    eur_mxn_change=eur_mxn_row["change"] if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None else None
+    eur_brl_change=eur_brl_row["change"] if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None else None
+    if europe_change is not None and mxn_change is not None:
+        sell_pressure=((europe_change/0.95)+(-mxn_change/0.55))/2
+        pair_score=round(-math.tanh(sell_pressure/1.2)*100)
+        if pair_score>=55: state,pair_label="compradora","CONFLU\u00caNCIA COMPRADORA FORTE"
+        elif pair_score>=25: state,pair_label="compradora","CONFLU\u00caNCIA COMPRADORA"
+        elif pair_score<=-55: state,pair_label="vendedora","CONFLU\u00caNCIA VENDEDORA FORTE"
+        elif pair_score<=-25: state,pair_label="vendedora","CONFLU\u00caNCIA VENDEDORA"
+        else: state,pair_label="neutra","PAR SEM CONFLU\u00caNCIA FORTE"
+        if pair_score<=-25: explain="Europa-bolsas e USD/MXN favorecem venda de d\u00f3lar (Europa firme e/ou peso forte). EUR/USD \u00e9 s\u00f3 contexto."
+        elif pair_score>=25: explain="Europa-bolsas e USD/MXN favorecem compra de d\u00f3lar (Europa fraca e/ou peso fraco). EUR/USD \u00e9 s\u00f3 contexto."
+        else: explain="Europa-bolsas \u00d7 USD/MXN sem conflu\u00eancia forte; n\u00e3o decidir s\u00f3 pelo par."
+        pair={"europeChange":europe_change,"mxnChange":mxn_change,"eurUsdChange":eur_change,
+              "eurMxnChange":eur_mxn_change,"eurBrlChange":eur_brl_change,
+              "score":pair_score,"state":state,"label":pair_label,"explain":explain,
+              "europeActive":bool(europe_active),"activeSignals":len(europe_active)+1,
+              "concept":"Europa-bolsas (Euro Stoxx/DAX) x USD/MXN"}
     else:
-        pair = {"europeChange": euro_row["change"] if euro_row and euro_row["active"] and euro_row["change"] is not None else None,
-                "mxnChange": mxn_row["change"] if mxn_row and mxn_row["active"] and mxn_row["change"] is not None else None,
-                "eurMxnChange": eur_mxn_row["change"] if eur_mxn_row and eur_mxn_row["active"] and eur_mxn_row["change"] is not None else None,
-                "eurBrlChange": eur_brl_row["change"] if eur_brl_row and eur_brl_row["active"] and eur_brl_row["change"] is not None else None,
-                "score": None, "state": "aguardando", "label": "AGUARDANDO C\u00c2MBIO EURO/EMERGENTES",
-                "explain": "Aguardando ao menos duas s\u00e9ries cambiais frescas, incluindo uma moeda emergente. Bolsas europeias antigas n\u00e3o substituem o EUR.",
-                "europeActive": bool(euro_row and euro_row["active"]), "activeSignals": len(pair_components)}
-
+        pair={"europeChange":europe_change,"mxnChange":mxn_change,"eurUsdChange":eur_change,
+              "eurMxnChange":eur_mxn_change,"eurBrlChange":eur_brl_change,
+              "score":None,"state":"aguardando","label":"AGUARDANDO EUROPA \u00d7 USD/MXN",
+              "explain":"Aguardando Europa-bolsas (Euro Stoxx/DAX) e USD/MXN frescos. EUR/USD n\u00e3o substitui Europa.",
+              "europeActive":bool(europe_active),"activeSignals":len(europe_active)+(1 if mxn_change is not None else 0),
+              "concept":"Europa-bolsas (Euro Stoxx/DAX) x USD/MXN"}
     macro_alert = evaluate_macro_alert(
         rows, score, concordance, fresh_pct, pair, bcb_flag, now_brt
     )
@@ -459,7 +451,7 @@ def compute_bias(quotes, now_brt, bcb_flag):
         "mixed": mixed,
         "concordance": concordance,
         "confidence": score_confidence,
-        "coverage": fresh_pct,
+        "coverage": fresh_pct, "coverageDetail": {"freshWeight": round(fresh_weight,1), "expectedWeight": round(expected_weight,1), "activeWeight": round(total_weight,1), "activeSignals": len(active_rows), "totalSignals": len(rows)},
         "independentGroups": independent_groups,
         "decisionReady": decision_ready,
         "scorePolicy": {
@@ -1769,16 +1761,25 @@ def price_loop():
                     "atualizadoEm": datetime.now(BRT).strftime("%H:%M:%S BRT"),
                 }
             extremos = compute_extremos(params)
-            vtc = update_vtc(estimado if confiavel else None)
+            spot_age = spot.get("quoteAgeSeconds") if spot else None
+            estimado_ok = bool(estimado is not None and spot is not None
+                and (spot_age is None or spot_age <= 600)
+                and basis_usado is not None and 0 <= basis_usado <= 120
+                and wdo_session(datetime.now(BRT))[1])
+            with LOCK:
+                if isinstance(STATE.get("price"), dict):
+                    STATE["price"]["estimadoConfiavel"] = estimado_ok
+                    STATE["price"]["mesaStale"] = bool(not mesa or mesa.get("stale", True))
+            vtc = update_vtc(estimado if estimado_ok else None)
             items = all_levels(levels, extremos, vtc)
             with LOCK:
                 STATE["extremos"] = extremos
                 STATE["vtc"] = vtc
                 STATE["levelsAll"] = items
             if spot and wdo_session(datetime.now(BRT))[1]:
-                log_price(estimado if confiavel else None, round(spot["bid"] * 1000, 1))
+                log_price(estimado if estimado_ok else None, round(spot["bid"] * 1000, 1))
             evaluate_level_alerts(estimado, levels, bias_now, items, confiavel)
-            update_touch_outcomes(estimado if confiavel else None)
+            update_touch_outcomes(estimado if estimado_ok else None)
             maybe_preopen(params, levels, bias_now, agenda_now)
             if time.monotonic() >= ptax_retry_at:
                 ptax_retry_at = time.monotonic() + 900
@@ -2725,15 +2726,15 @@ def maybe_news_alert(agenda):
     sent = _alert_sent_load()
     if sent.get(key):
         return
-    sent[key] = datetime.now(UTC).isoformat()
-    _alert_sent_save(sent)
     when = "em 15 min" if alert["level"] == "ambar" else "em 5 min"
-    send_whatsapp(
+    ok, _detail = send_whatsapp(
         f"⚠️ *CHARRAL* — notícia forte {when}\n"
         f"{ev['title']} às {ev['timeBrt']} BRT\n"
         "👉 Evite abrir ou aumentar posição agora.",
         "news",
     )
+    if ok:
+        sent[key] = datetime.now(UTC).isoformat(); _alert_sent_save(sent)
 
 
 def build_preopen_summary(params, levels, bias, agenda):
@@ -2749,7 +2750,7 @@ def build_preopen_summary(params, levels, bias, agenda):
             f"{levels.get('precoJusto'):.0f} · Mínima {levels.get('minima'):.0f}")
     lines.append(
         f"Parâmetros: DOL {items.get('DOLAnterior', '—')} · "
-        f"DXY {items.get('DXY0855', '—')}% · DI {items.get('TaxaDI', '—')} · "
+        f"DXY {items.get('DXY0855', '—')}% · DI {(round(items['TaxaDI'],2) if isinstance(items.get('TaxaDI'),(int,float)) else items.get('TaxaDI','—'))} · "
         f"Comercial {items.get('USDComercial', '—')} · Dias {items.get('DiasDI', '—')}")
     if next_ev:
         lines.append(
@@ -2769,15 +2770,15 @@ def maybe_preopen(params, levels, bias, agenda):
     if sent.get(key):
         return
     text = build_preopen_summary(params, levels, bias, agenda)
-    sent[key] = datetime.now(UTC).isoformat()
-    _alert_sent_save(sent)
     with LOCK:
         STATE["preOpen"] = {
             "date": now.strftime("%d/%m/%Y"),
             "at": now.strftime("%H:%M BRT"),
             "text": text,
         }
-    send_whatsapp(text, "preopen")
+    ok, _detail = send_whatsapp(text, "preopen")
+    if ok:
+        sent[key] = datetime.now(UTC).isoformat(); _alert_sent_save(sent)
 
 
 def score_history():
@@ -3148,6 +3149,12 @@ def fetch_calendar():
     except Exception as e:
         print(f"[calendar] complemento Brasil indisponível: {e}", flush=True)
 
+    seen=set(); dedup=[]
+    for e in events:
+        k=(str(e.get("title","")).strip().lower(), e.get("timeUtc"))
+        if k in seen: continue
+        seen.add(k); dedup.append(e)
+    events=dedup
     events.sort(key=lambda event: event["timeUtc"])
     return events, verified
 
@@ -3771,7 +3778,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Antes das 08:55 o DXY do dia ainda não existe:
                     # vai nulo para nenhum cliente usar valor provisório.
                     "DXY0855": valores.get("DXY0855") if dxy_final else None,
-                    "TaxaDI": valores.get("TaxaDI"),
+                    "TaxaDI": (round(valores["TaxaDI"],2) if isinstance(valores.get("TaxaDI"),(int,float)) else valores.get("TaxaDI")),
                     "USDComercial": valores.get("USDComercial"),
                     "DiasDI": valores.get("DiasDI"),
                 },
@@ -3818,6 +3825,14 @@ class Handler(BaseHTTPRequestHandler):
             snapshot["marketReferences"] = display_market_references(
                 snapshot.get("params"), chart, snapshot.get("price") or {}, snapshot.get("vtc")
             )
+            if not snapshot.get("extremos"):
+                snapshot["extremos"] = snapshot["marketReferences"].get("extremos")
+            _candles = snapshot["chart"].get("candles") or []
+            _last_date = (_candles[-1].get("date") if _candles else None)
+            snapshot["chart"]["stale"] = bool(chart_open and _last_date != now.date().isoformat())
+            snapshot["chart"]["staleLabel"] = ("DADO VELHO - ultimo candle " + str(_last_date)) if snapshot["chart"]["stale"] else None
+            # nao expor historico interno alem do necessario
+            snapshot.pop("whatsappLast", None)
             snapshot["market"] = {
                 "status": "open" if chart_open else "closed",
                 "label": "MERCADO ABERTO" if chart_open else "MERCADO FECHADO",

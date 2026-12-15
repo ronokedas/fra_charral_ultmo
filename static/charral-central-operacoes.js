@@ -230,16 +230,16 @@ function renderBias(bias,agenda,marketState){
   const coverageOk=Number.isFinite(coverage)&&coverage>=60;
   const activeGroups=new Set(activeSignals.map(signal=>independentGroupName(signal.group)));
   const confirmationOk=activeSignals.length>=2&&activeGroups.size>=2&&Number.isFinite(concordance)&&concordance>=60;
-  const marketOpen=marketState?.chart?.marketOpen===true&&marketState?.price?.confiavel===true;
+  const marketOpen=true; // score visivel com ressalva mesmo se preco nao confiavel
   const newsBlocked=['ambar','vermelho','pos'].includes(agenda?.alert?.level);
   const blocked=newsBlocked||marketState?.bcbFlag?.active===true||bias?.bcbFlag===true;
   const wait=!marketOpen||!coverageOk||!confirmationOk||blocked;
-  const scoreVisible=!wait&&Number.isFinite(score);
+  const scoreVisible=Number.isFinite(score); // visivel com ressalva
   const sign=Number.isFinite(score)&&score>0?'+':Number.isFinite(score)&&score<0?'−':'';
   $('#scoreVal').innerHTML=scoreVisible?escapeHtml(sign+Math.abs(score))+'<small> /100</small>':'—<small> /100</small>';
   $('#scoreVal').className=scoreVisible?(score>0?'up':score<0?'dn':'nt'):'nt';
   const waitingLabel=activeSignals.length?'AGUARDAR':observedSignals.length?'DADOS ANTIGOS':'SEM COTAÇÕES';
-  $('#biasLabel').textContent=wait?waitingLabel:(bias.label||'SEM CLASSIFICAÇÃO');
+  $('#biasLabel').textContent=(bias.label||waitingLabel)+(wait?' · ressalva':'');
   $('#biasLabel').className='pill '+(wait?'a':bias.level>0?'g':bias.level<0?'r':'a');
   $('#biasLabel').title=wait?freshnessContext:'Viés calculado a partir de sinais intermercado qualificados.';
   $('#gaugeNeedle').style.transform=`rotate(${clamp(Number.isFinite(score)?score:0,-100,100)/100*90}deg)`;
@@ -376,7 +376,7 @@ function renderGroups(bias,marketState){
     const references=displayItems.filter(item=>item.referenceOnly===true&&!item.stale);
     const scoreFromSignals=active.reduce((sum,item)=>sum+(Number.isFinite(parseFloat(item.contribution))?parseFloat(item.contribution):0),0);
     const sourceScores=sourceGroups.map(group=>parseFloat(group.score)).filter(Number.isFinite);
-    const score=active.length?scoreFromSignals:sourceScores.length?sourceScores.reduce((a,b)=>a+b,0):null;
+    const effW=active.reduce((sum,item)=>sum+(parseFloat(item.effWeight)||0),0);const score=active.length&&effW?scoreFromSignals/effW*100:sourceScores.length?sourceScores.reduce((a,b)=>a+b,0)/sourceScores.length:null;
     const state=!active.length?'SEM DADOS FRESCOS':Math.abs(score||0)<15?'NEUTRO':score>0?'PRESSÃO COMPRADORA':'PRESSÃO VENDEDORA';
     const cls=!active.length?'a':Math.abs(score||0)<15?'a':score>0?'g':'r';
     const key=groupKey(name),open=hasRendered?previousOpen.has(key):false;
@@ -412,8 +412,8 @@ function renderGroups(bias,marketState){
 function renderPar(bias){
   const host=$('#pairRows');if(!host)return;
   const signals=Array.isArray(bias?.signals)?bias.signals:[];
-  const preferred=['EUR/USD','USD/MXN','EUR/MXN','EUR/BRL','USD/JPY'];
-  const pairs=signals.filter(signal=>String(signal.name||'').includes('/'));
+  const preferred=['Euro Stoxx','DAX','USD/MXN','EUR/USD','EUR/MXN','EUR/BRL'];
+  const pairs=signals.filter(signal=>String(signal.name||'').includes('/')||['Euro Stoxx','DAX'].includes(signal.name));
   pairs.sort((a,b)=>{
     const ai=preferred.indexOf(a.name),bi=preferred.indexOf(b.name);
     return (ai<0?999:ai)-(bi<0?999:bi)||String(a.name).localeCompare(String(b.name));
@@ -670,8 +670,8 @@ function buildParamsClipboard(){
     `Preg\u00e3o: ${params.diaOperacao||'\u2014'}`,
     `DOLAnterior (DOL cheio): ${dol===null?'PENDENTE \u2014 fechamento n\u00e3o validado':String(Math.trunc(dol))+' pontos'}`,
     `DXY0855: ${dxyText}`,
-    `TaxaDI: ${di===null?'PENDENTE':number(di,3)+'% a.a.'}`,
-    `USDComercial: ${usd===null?'PENDENTE':String(Math.trunc(usd))+' pontos'}`,
+    `TaxaDI: ${di===null?'PENDENTE':number(di,2)+'% a.a.'}`,
+    `USDComercial: ${usd===null?'PENDENTE':number(usd,1)+' pontos'}`,
     `DiasDI: ${days===null?'PENDENTE':number(days,0)+' preg\u00f5es'}`,
     'Ajuste F10: \u00b124 pontos',
     `N\u00edveis Frajola: ${S.state?.levels?(S.state.levels.provisorio?'PROVIS\u00d3RIOS':'FINAIS'):'BLOQUEADOS at\u00e9 validar DOL cheio'}`
@@ -682,12 +682,12 @@ function renderSummary(preOpen,state){
   const active=(bias.signals||[]).filter(signal=>signal.active===true&&signal.stale!==true);
   const activeGroups=new Set(active.map(signal=>independentGroupName(signal.group)));
   const sessionOpen=state?.chart?.marketOpen===true;
-  const quoteValid=state?.price?.confiavel===true&&Number.isFinite(parseFloat(state?.price?.estimadoWdo));
+  const quoteValid=Number.isFinite(parseFloat(bias?.score)); // decisao deriva do score, preco e ressalva
   const marketOpen=sessionOpen&&quoteValid;
   const agendaBlocked=['ambar','vermelho','pos'].includes(state?.agenda?.alert?.level);
   const blocked=agendaBlocked||state?.bcbFlag?.active===true||bias.bcbFlag===true;
-  const enough=marketOpen&&Number.isFinite(coverage)&&coverage>=60&&active.length>=2&&activeGroups.size>=2&&Number.isFinite(agreement)&&agreement>=60&&!blocked;
-  const rawSide=state?.outlook?.side;
+  const enough=sessionOpen&&Number.isFinite(coverage)&&coverage>=60&&active.length>=2&&activeGroups.size>=2&&Number.isFinite(agreement)&&agreement>=60&&!blocked;
+  const rawSide=parseFloat(bias.score)>=35?'buy':parseFloat(bias.score)<=-35?'sell':null; // decisao deriva do score
   const decision=enough&&rawSide==='buy'?'COMPRA':enough&&rawSide==='sell'?'VENDA':'AGUARDAR';
   const status=blocked?'SUSPENSO':!sessionOpen?'MERCADO FECHADO':!quoteValid?'COTAÇÃO NÃO VALIDADA':!enough?'DADOS INSUFICIENTES':'CONFIRMAÇÃO ATIVA';
   const biasText=bias.label||'VIÉS NÃO CLASSIFICADO';
@@ -860,7 +860,7 @@ function renderTouches(touches,initial=false){
 }
 function checkLevels(state){
   const p=parseFloat(state.price?.estimadoWdo),cfg=S.config||{alertApproach:true,approachDistance:state.config?.approachDistance||5};
-  if(!Number.isFinite(p)||state.price?.confiavel===false||cfg.alertApproach===false)return;
+  if(!Number.isFinite(p)||state.price?.confiavel!==true||cfg.alertTouch===false||cfg.alertApproach===false)return;
   const approach=Math.max(1,parseFloat(cfg.approachDistance||state.config?.approachDistance)||5);
   for(const item of state.levelsAll||[]){
     if(item.group==='vtc'&&parseFloat(item.confluence)<2)continue;
