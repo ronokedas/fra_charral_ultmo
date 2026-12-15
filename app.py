@@ -897,8 +897,48 @@ def _simbolo_dol_vigente(dia_referencia):
     return f"DOL{_LETRAS_VENCIMENTO[mes - 1]}{ano % 100:02d}"
 
 
+def _wdo_close_brapi(dia_referencia):
+    """Fechamento (último negócio) do mini WDO na brapi, só p/ conferência cruzada."""
+    simbolo = _simbolo_wdo_vigente(dia_referencia)
+    payload = None
+    if BRAPI._get_api_key():
+        payload = BRAPI._get("futures/historical", {
+            "symbol": simbolo,
+            "startDate": dia_referencia.isoformat(),
+            "endDate": dia_referencia.isoformat(),
+            "sortOrder": "asc",
+        }, ttl_seconds=3600)
+    if not payload:
+        r = requests.get(
+            "https://brapi.dev/api/v2/futures/historical",
+            params={"symbol": simbolo,
+                    "startDate": dia_referencia.isoformat(),
+                    "endDate": dia_referencia.isoformat()},
+            timeout=15, headers=HEADERS,
+        )
+        r.raise_for_status()
+        payload = r.json()
+    for record in ((payload or {}).get("future") or {}).get("history") or []:
+        try:
+            day = datetime.fromtimestamp(int(record["date"]), UTC).date()
+            if day == dia_referencia and record.get("close") is not None:
+                return float(record["close"])
+        except (TypeError, ValueError, KeyError, OverflowError):
+            continue
+    return None
+
+
 def buscar_dolar_futuro(dia_referencia):
-    """Fechamento EOD (último negócio) do DOL cheio, nunca settlement ou WDO."""
+    """Fechamento EOD (último negócio) do DOL cheio, nunca settlement ou WDO.
+
+    Fonte primária: brapi Pro (close = último negócio, settlement separado).
+    O EOD da brapi pode ainda não ter saído às 20h; nesse caso o Investing
+    entra só como PROVISÓRIO e com trava cruzada: o close diário da página
+    pública do Investing já divergiu do último negócio (14/12/2026: 5791
+    contra 5787,0 do DOL e 5787,5 do WDO). Se divergir >2 pts do fechamento
+    do mini WDO na brapi, é rejeitado e o valor fica pendente para o retry
+    de 5 min buscar a brapi de novo — nunca congela valor errado.
+    """
     dados_brapi = BRAPI.get_dol_close(dia_referencia)
     if dados_brapi:
         contrato = {
@@ -913,7 +953,20 @@ def buscar_dolar_futuro(dia_referencia):
         investing = fetch_investing_daily("DOL", dia_referencia)
         row = next((item for item in investing if item["date"] == dia_referencia.isoformat()), None)
         if row:
-            fonte = row["source"] + f" · {dia_referencia:%d/%m/%Y}"
+            wdo_close = None
+            try:
+                wdo_close = _wdo_close_brapi(dia_referencia)
+            except Exception as exc:
+                print(f"[dol] conferência WDO indisponível: {type(exc).__name__}", flush=True)
+            if wdo_close is not None and abs(row["close"] - wdo_close) > 2.0:
+                print(f"[dol] Investing {row['close']:.1f} rejeitado: diverge "
+                      f"{abs(row['close'] - wdo_close):.1f} pts do fechamento "
+                      f"WDO {wdo_close:.1f} (brapi); aguardando brapi Pro DOL",
+                      flush=True)
+                row = None
+        if row:
+            fonte = (row["source"] + f" · {dia_referencia:%d/%m/%Y}"
+                     " · provisório, revalidando na brapi")
             vencimento = date(dia_referencia.year + (1 if dia_referencia.month == 12 else 0),
                               1 if dia_referencia.month == 12 else dia_referencia.month + 1, 1)
             while not dia_util_b3(vencimento):
@@ -1361,7 +1414,12 @@ def atualizar_params_agendados():
         base_sources["DiasDI"] = "indisponível: vencimento do contrato DOL não confirmado"
         changed = True
         store["base"] = base
-    needs_dol = base_values.get("DOLAnterior") is None
+    # Investing é provisório: não congela. Revalida a cada 5 min até a
+    # brapi Pro (close = último negócio) confirmar — o EOD dela pode sair
+    # depois das 20h (14/12/2026: às 20h não tinha, Investing deu 5791
+    # contra 5787,0 reais e o valor errado ficou congelado).
+    dol_provisorio = (base_sources.get("DOLAnterior") or "").startswith("Investing.com DOL")
+    needs_dol = base_values.get("DOLAnterior") is None or dol_provisorio
     needs_expiry = not manual_days and base_values.get("DiasDI") is None and not dol_contract.get("expirationDate")
     if needs_dol or needs_expiry:
         if base_recoletada:
@@ -1371,6 +1429,12 @@ def atualizar_params_agendados():
             referencia_iso = base.get("referencia") or ultimo_dia_util(alvo).isoformat()
             dia_referencia = date.fromisoformat(referencia_iso)
             dol, fonte_dol, contrato = buscar_dolar_futuro(dia_referencia)
+            if (dol_provisorio and fonte_dol
+                    and fonte_dol.startswith("Investing.com DOL")):
+                # Ainda só o provisório: mantém e tenta de novo em 5 min.
+                dol = None
+                print("[params] DOL provisório (Investing); revalidando em 5 min",
+                      flush=True)
             if dol is not None and (needs_dol or contrato):
                 if needs_dol:
                     base_values["DOLAnterior"] = dol
@@ -1383,7 +1447,7 @@ def atualizar_params_agendados():
                         f"B3 calendar · {contrato['symbol']} vencimento {contrato['expirationDate']}"
                         if dias is not None else "indisponível: vencimento não é pregão B3"
                     )
-                elif needs_dol:
+                elif needs_dol and base_values.get("DiasDI") is None:
                     base_values["DiasDI"] = None
                     base_sources["DiasDI"] = "indisponível: vencimento do contrato DOL não confirmado"
                 base["coletadoEm"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT")
